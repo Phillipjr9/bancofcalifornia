@@ -1,32 +1,56 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { HERO_VIDEO } from "../data";
 
+const HERO_POSTER =
+  "https://images.pexels.com/photos/9700087/aerial-aerial-photography-aerial-view-bay-9700087.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=1080&w=1920";
+
 export function Hero() {
+  const [videoReady, setVideoReady] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = true;
+    const playPromise = v.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {
+        /* Autoplay may be deferred until interaction */
+      });
+    }
+  }, []);
 
   return (
     <section className="relative flex min-h-[580px] w-full items-end overflow-hidden bg-[#001b2c] md:min-h-[720px] lg:min-h-[820px]">
-      {/* Background Video */}
+      {/* Background Video + Instant Poster Backdrop */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {!videoError ? (
+        {/* Instant high-res coastal backdrop so there is zero blank delay while the MP4 buffers */}
+        <div
+          className="absolute inset-0 h-full w-full bg-cover bg-center"
+          style={{ backgroundImage: `url('${HERO_POSTER}')` }}
+          aria-hidden
+        />
+
+        {!videoError && (
           <video
+            ref={videoRef}
+            src={HERO_VIDEO}
+            poster={HERO_POSTER}
+            preload="auto"
             autoPlay
             muted
             loop
             playsInline
-            onError={() => setVideoError(true)}
-            className="absolute left-1/2 top-1/2 h-auto min-h-full w-auto min-w-full -translate-x-1/2 -translate-y-1/2 object-cover"
-          >
-            <source src={HERO_VIDEO} type="video/mp4" />
-          </video>
-        ) : (
-          /* High-res ocean wave fallback */
-          <div
-            className="h-full w-full bg-cover bg-center"
-            style={{
-              backgroundImage:
-                "url('https://images.pexels.com/photos/9700087/aerial-aerial-photography-aerial-view-bay-9700087.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=1080&w=1920')",
+            onLoadedData={() => setVideoReady(true)}
+            onCanPlay={() => {
+              setVideoReady(true);
+              videoRef.current?.play().catch(() => {});
             }}
+            onError={() => setVideoError(true)}
+            className={`absolute left-1/2 top-1/2 h-auto min-h-full w-auto min-w-full -translate-x-1/2 -translate-y-1/2 object-cover transition-opacity duration-500 ${
+              videoReady ? "opacity-100" : "opacity-0"
+            }`}
           />
         )}
 

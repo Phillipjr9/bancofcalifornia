@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Nav } from "./components/Nav";
 import { Hero } from "./components/Hero";
 import { HomeSections } from "./components/HomeSections";
@@ -8,9 +9,14 @@ import { Locations } from "./pages/Locations";
 import { Dashboard } from "./pages/Dashboard";
 import { AdminConsole } from "./pages/AdminConsole";
 import { useRoute } from "./lib/router";
+import { hydrateFromDatabase } from "./lib/dbSync";
 
 export default function App() {
   const route = useRoute();
+
+  useEffect(() => {
+    void hydrateFromDatabase();
+  }, []);
 
   if (route.page === "signin") return (<div key="signin" className="anim-fade"><SignIn initialPortal={route.portal} /></div>);
   if (route.page === "open-account") return (<div key="open" className="anim-fade"><OpenAccount /></div>);

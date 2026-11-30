@@ -52,6 +52,7 @@ import {
   type TransactionItem,
 } from "../data/dashboardData";
 import { dashboardHref, navigate, type AccountId, type DashboardSection } from "../lib/router";
+import { syncKeyToDatabase } from "../lib/dbSync";
 
 const NOTIFICATIONS = [
   {
@@ -162,6 +163,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     } catch {
       /* storage unavailable */
     }
+    syncKeyToDatabase(ACCOUNTS_KEY, accounts);
   }, [accounts]);
 
   useEffect(() => {
@@ -170,6 +172,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     } catch {
       /* storage unavailable */
     }
+    syncKeyToDatabase(TRANSACTIONS_KEY, transactions);
   }, [transactions]);
 
   const resetDemoData = () => {

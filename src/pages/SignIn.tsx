@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
+import { ADMIN_STAFF, type AdminStaff } from "../data/adminData";
+import { navigate } from "../lib/router";
 import {
   ArrowRight,
   CheckCircleIcon,
@@ -63,6 +65,31 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
     const next = validate();
     setErrors(next);
     if (Object.keys(next).length > 0) return;
+
+    // Check if credentials match a Super Admin or Limited Admin
+    try {
+      const rawStaff = window.localStorage.getItem("banc-admin:staff");
+      const staffList: AdminStaff[] = rawStaff ? (JSON.parse(rawStaff) as AdminStaff[]) : ADMIN_STAFF;
+      const q = userId.trim().toLowerCase();
+      const matchedAdmin = staffList.find(
+        (s) =>
+          (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
+          s.password === password,
+      );
+      if (matchedAdmin) {
+        if (matchedAdmin.status === "Offline") {
+          setLockError("This administrator account is currently disabled. Contact a Super Admin to restore access.");
+          return;
+        }
+        window.localStorage.setItem("banc-admin:active-admin-id", JSON.stringify(matchedAdmin.id));
+        window.localStorage.setItem("banc-admin:authed", "true");
+        navigate("#/admin");
+        return;
+      }
+    } catch {
+      /* continue to customer sign-in */
+    }
+
     if (isCustomerRestricted(userId)) {
       setLockError(
         "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
