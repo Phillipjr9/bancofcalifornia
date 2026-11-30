@@ -197,6 +197,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [historyEnd, setHistoryEnd] = useState("2026-02-26");
   const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("weekly");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
+  const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
 
   const [showCreateCustomer, setShowCreateCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: "", email: "", phone: "", city: "", segment: "Personal" as AdminCustomer["segment"] });
@@ -400,8 +401,20 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const createBackdatedAccount = () => {
     const balance = Number(newAccount.balance);
-    if (!newAccount.name.trim() || !Number.isFinite(balance) || balance < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(newAccount.openedDate)) {
-      notify("Enter a valid name, balance, and opening date.");
+    const opened = new Date(`${newAccount.openedDate}T12:00:00Z`);
+    const now = new Date();
+    const tenYearsAgo = new Date(now);
+    tenYearsAgo.setUTCFullYear(now.getUTCFullYear() - 10);
+    if (
+      !newAccount.name.trim() ||
+      !Number.isFinite(balance) ||
+      balance < 0 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(newAccount.openedDate) ||
+      Number.isNaN(+opened) ||
+      opened > now ||
+      opened < tenYearsAgo
+    ) {
+      notify("Enter a valid name, balance, and opening date within the past 10 years.");
       return;
     }
     const id = `admin-${Date.now()}`;
@@ -429,16 +442,42 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     notify("Backdated account created.");
   };
 
+  const applyHistoryPreset = (years: number) => {
+    const end = new Date();
+    const start = new Date(end);
+    if (years === 0) {
+      start.setUTCDate(start.getUTCDate() - 30);
+    } else {
+      start.setUTCFullYear(start.getUTCFullYear() - years);
+    }
+    setHistoryStart(start.toISOString().slice(0, 10));
+    setHistoryEnd(end.toISOString().slice(0, 10));
+  };
+
   const generateBackdatedHistory = () => {
+    if (!isSuperAdmin) {
+      notify("Only Super Admin can inject multi-year ledger history.");
+      return;
+    }
     const start = new Date(`${historyStart}T12:00:00Z`);
     const end = new Date(`${historyEnd}T12:00:00Z`);
-    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > new Date()) {
+    const now = new Date();
+    const rangeDays = Math.round((+end - +start) / (1000 * 60 * 60 * 24));
+    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > now) {
       notify("Choose a valid date range ending today or earlier.");
       return;
     }
-    const eligible = adminAccounts.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
+    if (rangeDays > 1830) {
+      notify("Maximum ledger injection range is 5 years (1,830 days).");
+      return;
+    }
+    const pool =
+      historyTargetAccount === "all"
+        ? adminAccounts
+        : adminAccounts.filter((a) => a.id === historyTargetAccount);
+    const eligible = pool.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
     if (eligible.length === 0) {
-      notify("Create an account before generating history.");
+      notify("No eligible account was open on or before the selected end date.");
       return;
     }
     const depositMerchants = [
@@ -455,9 +494,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       { merchant: "Trader Joe's #148", category: "Groceries", memo: "POS Debit Card Purchase" },
     ];
     const stepDays = historyCadence === "daily" ? 1 : historyCadence === "weekly" ? 7 : historyCadence === "monthly" ? 30 : 365;
+    const maxEvents = 10000;
     const generated: TransactionItem[] = [];
-    for (let cursor = new Date(start), eventIndex = 0; cursor <= end && generated.length < 2500; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
-      for (let slot = 0; slot < historyPerPeriod && generated.length < 2500; slot++) {
+    for (let cursor = new Date(start), eventIndex = 0; cursor <= end && generated.length < maxEvents; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
+      for (let slot = 0; slot < historyPerPeriod && generated.length < maxEvents; slot++) {
         const account = eligible[eventIndex % eligible.length];
         const opening = account.openedDate ? new Date(`${account.openedDate}T12:00:00Z`) : null;
         if (opening && cursor < opening) continue;
@@ -1960,9 +2000,43 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 )}
 
                 <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
-                  <h3 className="font-display text-[15px] font-bold text-[#12242f]">Ledger history generator</h3>
-                  <p className="mt-1 text-[11.5px] text-[#7a8894]">Generate dated transactions that never occur before an account's opening date.</p>
-                  <div className="mt-4 grid items-end gap-3 md:grid-cols-2 xl:grid-cols-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-display text-[15px] font-bold text-[#12242f]">Ledger history generator</h3>
+                        <Badge tone="navy">Super Admin · up to 5 years</Badge>
+                      </div>
+                      <p className="mt-1 text-[11.5px] text-[#7a8894]">
+                        Inject up to 5 years of daily, weekly, or monthly transactions (never before an account's opening date).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { label: "30D", years: 0 },
+                        { label: "1Y", years: 1 },
+                        { label: "3Y", years: 3 },
+                        { label: "5Y", years: 5 },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => applyHistoryPreset(p.years)}
+                          className="rounded-full border border-[#d5dde3] bg-[#f7f9fa] px-3 py-1 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:bg-[#eaf5fb] hover:text-[#007db6]"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-4 grid items-end gap-3 md:grid-cols-2 xl:grid-cols-6">
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Target account
+                      <select value={historyTargetAccount} onChange={(e) => setHistoryTargetAccount(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15">
+                        <option value="all">All eligible accounts</option>
+                        {adminAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>{a.shortName} ({a.mask})</option>
+                        ))}
+                      </select>
+                    </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Start date
                       <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                     </label>
@@ -1977,7 +2051,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Events per period
                       <input type="number" min={1} max={5} value={historyPerPeriod} onChange={(e) => setHistoryPerPeriod(Math.max(1, Math.min(5, Number(e.target.value))))} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                     </label>
-                    <button type="button" onClick={generateBackdatedHistory} className="h-[38px] rounded-full bg-[#007db6] px-4 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c]">Generate history</button>
+                    <button
+                      type="button"
+                      onClick={generateBackdatedHistory}
+                      disabled={!isSuperAdmin}
+                      className="h-[38px] rounded-full bg-[#007db6] px-4 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Generate history
+                    </button>
                   </div>
                 </div>
 
