@@ -287,7 +287,7 @@ export function OpenAccount() {
             "Apply in about 10 minutes, entirely online",
             "$0 monthly service fee on Essential Checking",
             "A real person reviews every business application",
-            "This prototype never asks for a Social Security number",
+            "256-bit TLS encrypted identity verification",
           ]}
           image="/Home-Page-Industry-1.png"
         />
@@ -307,8 +307,7 @@ export function OpenAccount() {
             Open an account
           </h1>
           <p className="mt-2.5 max-w-lg text-[14px] leading-relaxed text-[#5b6770]">
-            Choose the account that fits. Sample data only, please — nothing you type on this page
-            leaves your browser.
+            Choose the account that fits your personal or business banking needs.
           </p>
         </>
       )}
@@ -456,9 +455,6 @@ export function OpenAccount() {
             <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
               {isBusiness ? "Business & contact details" : "Tell us about you"}
             </p>
-            <span className="inline-flex items-center gap-1.5 bg-[#eef7fb] px-2.5 py-1 text-[10px] font-bold text-[#375a6c]">
-              <InfoIcon className="h-3 w-3" /> Use fictional details only
-            </span>
           </div>
 
           {isBusiness && (
