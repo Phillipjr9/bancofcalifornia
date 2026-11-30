@@ -80,15 +80,9 @@ export function TransferModal({
           ? "5000"
           : "500",
   );
-  const [recipient, setRecipient] = useState(
-    modal?.kind === "zelle"
-      ? "Elena Alvarez (elena@example.com)"
-      : modal?.kind === "wire"
-        ? "Pacific Packaging Partners LLC"
-        : "",
-  );
-  const [routing, setRouting] = useState("121000358");
-  const [checkNum, setCheckNum] = useState("1092");
+  const [recipient, setRecipient] = useState("");
+  const [routing, setRouting] = useState("");
+  const [checkNum, setCheckNum] = useState("");
   const [memo, setMemo] = useState("");
   const [error, setError] = useState("");
   const [doneRef, setDoneRef] = useState<string | null>(null);

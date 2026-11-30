@@ -13,12 +13,7 @@ type IssuedCheck = {
   status: CheckStatus;
 };
 
-const SEED_CHECKS: IssuedCheck[] = [
-  { number: "4190", payee: "Pacific Freight Systems Inc.", amount: 3400, issued: "Feb 24, 2026", status: "Outstanding" },
-  { number: "4186", payee: "Harbor Realty Management", amount: 1875, issued: "Feb 23, 2026", status: "Outstanding" },
-  { number: "4182", payee: "Santa Ana Packaging Supply Co.", amount: 6840, issued: "Feb 22, 2026", status: "Paid" },
-  { number: "4179", payee: "Irvine Equipment Leasing", amount: 2150, issued: "Feb 18, 2026", status: "Paid" },
-];
+const SEED_CHECKS: IssuedCheck[] = [];
 
 export function CheckServicesCard() {
   const [checks, setChecks] = useState<IssuedCheck[]>(SEED_CHECKS);

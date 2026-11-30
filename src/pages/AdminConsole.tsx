@@ -192,11 +192,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [adjustMemo, setAdjustMemo] = useState("");
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
-  const [historyStart, setHistoryStart] = useState("2026-01-01");
-  const [historyEnd, setHistoryEnd] = useState("2026-02-26");
-  const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("weekly");
+  const [historyStart, setHistoryStart] = useState("2021-11-30");
+  const [historyEnd, setHistoryEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("daily");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
   const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
+  const [historyWireAmount, setHistoryWireAmount] = useState("");
+  const [historyWireDate, setHistoryWireDate] = useState("");
+  const [historyTargetBalance, setHistoryTargetBalance] = useState("");
+  const [historyReplaceExisting, setHistoryReplaceExisting] = useState(true);
 
   const [showCreateCustomer, setShowCreateCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({
@@ -645,23 +649,75 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         }
       }
     }
+    const primaryAcc = eligible[0];
+    const parsedWire = Number.parseFloat(historyWireAmount.replace(/,/g, ""));
+    if (primaryAcc && !Number.isNaN(parsedWire) && parsedWire > 0 && historyWireDate) {
+      generated.push({
+        id: `tx-wire-${Date.now()}`,
+        accountId: primaryAcc.id,
+        date: historyWireDate,
+        merchant: "Incoming Wire Transfer · Federal Reserve",
+        category: "Wire Transfer",
+        method: "Wire",
+        amount: Math.round(parsedWire * 100) / 100,
+        status: "Posted",
+        reference: `FED-${Math.floor(10000000 + Math.random() * 90000000)}`,
+        memo: "Fedwire Domestic Credit",
+      });
+    }
+
+    const affectedIds = new Set(eligible.map((a) => a.id));
+    const baseExisting = historyReplaceExisting
+      ? adminTransactions.filter((t) => !affectedIds.has(t.accountId))
+      : adminTransactions;
+
+    const parsedTarget = Number.parseFloat(historyTargetBalance.replace(/,/g, ""));
+    if (primaryAcc && !Number.isNaN(parsedTarget)) {
+      const currentTotal = [...generated, ...baseExisting]
+        .filter((t) => affectedIds.has(t.accountId))
+        .reduce((sum, t) => sum + t.amount, 0);
+      const diff = Math.round((parsedTarget - currentTotal) * 100) / 100;
+      if (Math.abs(diff) >= 0.01) {
+        generated.push({
+          id: `tx-bal-${Date.now()}`,
+          accountId: primaryAcc.id,
+          date: primaryAcc.openedDate ?? historyStart,
+          merchant: diff > 0 ? "Initial Wire Settlement · Account Funding" : "Treasury Outbound Transfer",
+          category: diff > 0 ? "Deposits" : "Transfers",
+          method: "Wire",
+          amount: diff,
+          status: "Posted",
+          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+          memo: "Account funding settlement",
+        });
+      }
+    }
+
     generated.sort((a, b) => b.date.localeCompare(a.date));
-    const nextTransactions = [...generated, ...adminTransactions];
+    const nextTransactions = [...generated, ...baseExisting];
     setAdminTransactions(nextTransactions);
-    const affectedIds = new Set(generated.map((t) => t.accountId));
-    setAdminAccounts((prev) =>
-      prev.map((acc) => {
-        if (!affectedIds.has(acc.id)) return acc;
-        const txSum = Math.round(
-          nextTransactions
-            .filter((t) => t.accountId === acc.id)
-            .reduce((sum, t) => sum + t.amount, 0) * 100,
-        ) / 100;
-        return {
-          ...acc,
-          balance: txSum,
-          available: acc.kind === "credit" ? Math.max(0, (acc.creditLimit ?? 25000) - Math.max(0, txSum)) : txSum,
-        };
+    const updatedAccounts = adminAccounts.map((acc) => {
+      if (!affectedIds.has(acc.id)) return acc;
+      const txSum = Math.round(
+        nextTransactions
+          .filter((t) => t.accountId === acc.id)
+          .reduce((sum, t) => sum + t.amount, 0) * 100,
+      ) / 100;
+      return {
+        ...acc,
+        balance: txSum,
+        available: acc.kind === "credit" ? Math.max(0, (acc.creditLimit ?? 25000) - Math.max(0, txSum)) : txSum,
+      };
+    });
+    setAdminAccounts(updatedAccounts);
+    setCustomers((prev) =>
+      prev.map((c) => {
+        const owned = updatedAccounts.filter(
+          (a) => a.entityName?.toLowerCase() === c.name.toLowerCase() && a.kind === "deposit",
+        );
+        if (owned.length === 0) return c;
+        const totalBal = Math.round(owned.reduce((sum, a) => sum + a.balance, 0) * 100) / 100;
+        return { ...c, balance: totalBal };
       }),
     );
     pushAudit("Ledger history injected", `${generated.length} backdated transaction(s) generated from ${historyStart} through ${historyEnd} at ${historyCadence} cadence.`);
@@ -2495,6 +2551,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     >
                       Generate history
                     </button>
+                  </div>
+                  <div className="mt-3 grid items-end gap-3 border-t border-[#eef2f5] pt-3 md:grid-cols-2 xl:grid-cols-4">
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Optional Wire Amount ($)
+                      <input type="text" placeholder="e.g. 1882000.00" value={historyWireAmount} onChange={(e) => setHistoryWireAmount(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Optional Wire Date
+                      <input type="date" value={historyWireDate} onChange={(e) => setHistoryWireDate(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Target Available Balance ($)
+                      <input type="text" placeholder="e.g. 2722281.09" value={historyTargetBalance} onChange={(e) => setHistoryTargetBalance(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                    </label>
+                    <label className="flex h-[38px] cursor-pointer items-center gap-2 text-[12px] font-medium text-[#3c4c58]">
+                      <input type="checkbox" checked={historyReplaceExisting} onChange={(e) => setHistoryReplaceExisting(e.target.checked)} className="h-4 w-4 rounded border-[#cdd7de] text-[#007db6] focus:ring-[#007db6]" />
+                      Replace existing history
+                    </label>
                   </div>
                 </div>
 

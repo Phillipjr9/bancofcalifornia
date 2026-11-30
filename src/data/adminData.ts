@@ -76,14 +76,7 @@ export type AuditEntry = {
   severity: "info" | "warning" | "critical";
 };
 
-export const SEED_AUDIT: AuditEntry[] = [
-  { id: "AUD-9006", time: "Today · 9:41 AM", actor: "System", action: "Nightly sweep completed", detail: "Business Checking excess balances swept to Commercial Money Market for 214 accounts.", severity: "info" },
-  { id: "AUD-9005", time: "Today · 9:12 AM", actor: "Dana Whitmore", action: "KYC review opened", detail: "Cedar Point Logistics (CUS-1008) flagged for periodic compliance review.", severity: "warning" },
-  { id: "AUD-9004", time: "Today · 8:58 AM", actor: "Elena Morales", action: "Rate sheet viewed", detail: "Retail deposit rate sheet opened from Orange County Commercial Center.", severity: "info" },
-  { id: "AUD-9003", time: "Yesterday · 4:47 PM", actor: "Marcus Holloway", action: "Wire released", detail: "Fedwire $182,400 to Pacific Freight Systems approved under dual control.", severity: "info" },
-  { id: "AUD-9002", time: "Yesterday · 3:15 PM", actor: "System", action: "Failed login threshold", detail: "5 failed sign-in attempts detected for one business user ID. Account challenge issued.", severity: "critical" },
-  { id: "AUD-9001", time: "Yesterday · 11:02 AM", actor: "Sam Ortiz", action: "Card replacement issued", detail: "Replacement debit card ordered for account ending 4821 (expedited shipping).", severity: "info" },
-];
+export const SEED_AUDIT: AuditEntry[] = [];
 
 export const SYSTEM_STATUS = [
   { name: "Core banking API", status: "Operational", uptime: "99.99%" },
