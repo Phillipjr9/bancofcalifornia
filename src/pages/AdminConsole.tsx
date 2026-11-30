@@ -26,9 +26,6 @@ import {
 } from "../components/admin/AdminWidgets";
 import {
   formatCurrency,
-  INITIAL_BUSINESS_APPROVALS,
-  INITIAL_EMPLOYEE_CARDS,
-  INITIAL_POSITIVE_PAY,
   type AccountRecord,
   type EmployeeCard,
   type PendingBusinessApproval,
@@ -168,13 +165,13 @@ function writeDemoState<T>(key: string, value: T) {
 
 export function AdminConsole({ section }: { section: AdminSection }) {
   const [query, setQuery] = useState("");
-  const [customers, setCustomers] = useState<AdminCustomer[]>(() => readDemoState("customers", ADMIN_CUSTOMERS));
-  const [approvals, setApprovals] = useState<PendingBusinessApproval[]>(() => readDemoState("approvals", INITIAL_BUSINESS_APPROVALS));
-  const [exceptions, setExceptions] = useState<PositivePayException[]>(() => readDemoState("exceptions", INITIAL_POSITIVE_PAY));
-  const [cards, setCards] = useState<EmployeeCard[]>(() => readDemoState("cards", INITIAL_EMPLOYEE_CARDS));
-  const [audit, setAudit] = useState<AuditEntry[]>(() => readDemoState("audit", SEED_AUDIT));
+  const [customers, setCustomers] = useState<AdminCustomer[]>(() => readDemoState("customers-v2", []));
+  const [approvals, setApprovals] = useState<PendingBusinessApproval[]>(() => readDemoState("approvals-v2", []));
+  const [exceptions, setExceptions] = useState<PositivePayException[]>(() => readDemoState("exceptions-v2", []));
+  const [cards, setCards] = useState<EmployeeCard[]>(() => readDemoState("cards-v2", []));
+  const [audit, setAudit] = useState<AuditEntry[]>(() => readDemoState("audit-v2", SEED_AUDIT));
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const [staff, setStaff] = useState(() => readDemoState("staff", ADMIN_STAFF));
+  const [staff, setStaff] = useState(() => readDemoState("staff-v2", ADMIN_STAFF));
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
   const [segmentFilter, setSegmentFilter] = useState<"All" | "Personal" | "Business" | "Private">("All");
   const [accountKindFilter, setAccountKindFilter] = useState<"all" | "deposit" | "credit" | "loan">("all");
@@ -943,12 +940,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   /* ------------------------------ effects ------------------------------ */
 
-  useEffect(() => writeDemoState("customers", customers), [customers]);
-  useEffect(() => writeDemoState("approvals", approvals), [approvals]);
-  useEffect(() => writeDemoState("exceptions", exceptions), [exceptions]);
-  useEffect(() => writeDemoState("cards", cards), [cards]);
-  useEffect(() => writeDemoState("audit", audit), [audit]);
-  useEffect(() => writeDemoState("staff", staff), [staff]);
+  useEffect(() => writeDemoState("customers-v2", customers), [customers]);
+  useEffect(() => writeDemoState("approvals-v2", approvals), [approvals]);
+  useEffect(() => writeDemoState("exceptions-v2", exceptions), [exceptions]);
+  useEffect(() => writeDemoState("cards-v2", cards), [cards]);
+  useEffect(() => writeDemoState("audit-v2", audit), [audit]);
+  useEffect(() => writeDemoState("staff-v2", staff), [staff]);
   useEffect(() => writeDemoState("active-admin-id", activeAdminId), [activeAdminId]);
   useEffect(() => writeDemoState("draft-rates", rates), [rates]);
   useEffect(() => writeDemoState("rates", publishedRates), [publishedRates]);
