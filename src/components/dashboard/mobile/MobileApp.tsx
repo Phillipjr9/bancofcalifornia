@@ -338,7 +338,7 @@ export function SubHeader({
       >
         <ArrowLeftIcon className="h-6 w-6" />
       </button>
-      <h1 className="font-display text-[17px] font-bold text-white">{title}</h1>
+      <h1 className="font-display text-[16px] font-bold text-white">{title}</h1>
       <div className="flex h-10 min-w-10 items-center justify-end">{right}</div>
     </header>
   );
@@ -382,7 +382,7 @@ function HomeScreen({
       <div className="h-2 bg-[#f0f2f4]" aria-hidden />
 
       <div className="px-4 pt-3.5">
-        <h1 className="text-[21px] font-bold text-[#12242f]">Welcome, {firstName}</h1>
+        <h1 className="text-[19px] font-bold text-[#12242f]">Welcome, {firstName}</h1>
         <p className="mt-0.5 text-[13.5px] text-[#5b6770]">
           Last Login: {new Date().toLocaleDateString("en-US")}
         </p>
@@ -390,7 +390,7 @@ function HomeScreen({
 
       {/* TOGETHER WE WIN® Banner (Matches Screenshot 1) */}
       <div className="mx-4 mb-4 mt-3.5 flex items-center justify-center rounded-md bg-[#081d30] px-4 py-11 shadow-xs">
-        <p className="text-center font-display text-[25px] leading-none tracking-[0.03em]">
+        <p className="text-center font-display text-[23px] leading-none tracking-[0.03em]">
           <span className="font-light text-[#1d8bc6]">TOGETHER</span>{" "}
           <span className="font-extrabold text-white">WE WIN</span>
           <sup className="ml-0.5 text-[10px] font-bold text-white/85">®</sup>
@@ -402,13 +402,13 @@ function HomeScreen({
       {/* Accounts list */}
       <div className="pt-4">
         <div className="flex items-center justify-between px-4 pb-2">
-          <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+          <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
             ACCOUNTS
           </h2>
           <button
             type="button"
             onClick={() => setShowAll(!showAll)}
-            className="text-[15px] font-medium text-[#005a8c]"
+            className="text-[14px] font-medium text-[#005a8c]"
           >
             {showAll ? "Show Less" : "View All"}
           </button>
@@ -437,7 +437,7 @@ function HomeScreen({
                   </span>
                 </span>
                 <span className="min-w-0">
-                  <span className="block truncate text-[15px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                  <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
                     CORPORATE CARD - 6954
                   </span>
                   <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
@@ -446,7 +446,7 @@ function HomeScreen({
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                <span className="block text-[17.5px] font-medium tabular-nums text-[#12242f]">
+                <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
                   {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
                 </span>
                 <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
@@ -470,12 +470,12 @@ function HomeScreen({
                   className="flex w-full items-start justify-between gap-3 px-4 py-5 text-left transition-colors active:bg-[#f4f6f8]"
                 >
                   <span className="min-w-0 flex-1 pr-2">
-                    <span className="block text-[15.5px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                    <span className="block text-[14.5px] font-extrabold uppercase tracking-tight text-[#12242f]">
                       {displayName}
                     </span>
                   </span>
                   <span className="shrink-0 pt-2 text-right">
-                    <span className="block text-[17.5px] font-medium tabular-nums text-[#12242f]">
+                    <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
                       {formatCurrency(value)}
                     </span>
                     <span className="mt-0.5 block text-[13px] text-[#5b6770]">{balanceSub}</span>
@@ -543,15 +543,38 @@ function AccountScreen({
   onOpenModal: (m: ActionModalKind) => void;
 }) {
   const [showNumbers, setShowNumbers] = useState(false);
-  const [visibleTxCount, setVisibleTxCount] = useState(5);
+  const [txPage, setTxPage] = useState(0);
+  const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
   const [showCardArt, setShowCardArt] = useState(false);
 
   const isLoan = account.kind === "loan";
   const heroValue = isLoan || account.id === "business-card" ? account.balance : account.available;
   const heroLabel = account.kind === "deposit" ? "Available Balance" : "Current Balance";
   const displayName = MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
-  const lastFive = transactions.slice(0, visibleTxCount);
-  const hasMoreTx = visibleTxCount < transactions.length;
+
+  const PAGE_SIZE = 5;
+  const totalTxPages = Math.max(1, Math.ceil(transactions.length / PAGE_SIZE));
+  const safeTxPage = Math.min(txPage, totalTxPages - 1);
+  const txStart = safeTxPage * PAGE_SIZE;
+  const pageTransactions = transactions.slice(txStart, txStart + PAGE_SIZE);
+
+  const selectedTxIndex = selectedTxId
+    ? transactions.findIndex((tx) => tx.id === selectedTxId)
+    : -1;
+  const selectedTx = selectedTxIndex >= 0 ? transactions[selectedTxIndex] : null;
+
+  const stepSelectedTx = (dir: -1 | 1) => {
+    if (selectedTxIndex < 0) return;
+    const nextIdx = selectedTxIndex + dir;
+    if (nextIdx < 0 || nextIdx >= transactions.length) return;
+    setSelectedTxId(transactions[nextIdx].id);
+    setTxPage(Math.floor(nextIdx / PAGE_SIZE));
+  };
+
+  useEffect(() => {
+    setTxPage(0);
+    setSelectedTxId(null);
+  }, [account.id]);
 
   return (
     <div className="boc-pop">
@@ -576,7 +599,7 @@ function AccountScreen({
           aria-label="Previous account"
           className="absolute left-3 top-1/2 -translate-y-1/2 p-2 text-white transition-opacity hover:opacity-80"
         >
-          <span className="block font-display text-[28px] font-bold leading-none">«</span>
+          <span className="block font-display text-[24px] font-bold leading-none">«</span>
         </button>
         <button
           type="button"
@@ -584,10 +607,10 @@ function AccountScreen({
           aria-label="Next account"
           className="absolute right-3 top-1/2 -translate-y-1/2 p-2 text-white transition-opacity hover:opacity-80"
         >
-          <span className="block font-display text-[28px] font-bold leading-none">»</span>
+          <span className="block font-display text-[24px] font-bold leading-none">»</span>
         </button>
 
-        <p className="mt-3 font-sans text-[42px] font-normal leading-none tabular-nums text-white">
+        <p className="mt-3 font-sans text-[38px] font-normal leading-none tabular-nums text-white">
           {formatCurrency(heroValue)}
         </p>
         <p className="mt-3 text-[13.5px] text-white/90">{heroLabel}</p>
@@ -597,37 +620,47 @@ function AccountScreen({
         Note: Available balance includes memo posted activity.
       </p>
 
-      {/* LAST 5 TRANSACTIONS (Matches Screenshot 2 + expands with View All) */}
+      {/* LAST 5 TRANSACTIONS */}
       <div className="pt-4">
         <div className="flex items-center justify-between px-4">
-          <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
-            {visibleTxCount > 5
-              ? `TRANSACTIONS (${lastFive.length} OF ${transactions.length})`
-              : "LAST 5 TRANSACTIONS"}
+          <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+            LAST 5 TRANSACTIONS
           </h2>
-          {transactions.length > 5 && (
-            <button
-              type="button"
-              onClick={() =>
-                setVisibleTxCount((prev) =>
-                  prev >= transactions.length ? 5 : Math.min(transactions.length, prev === 5 ? 20 : prev + 20),
-                )
-              }
-              className="text-[15px] font-medium text-[#005a8c]"
-            >
-              {hasMoreTx ? `Show ${Math.min(20, transactions.length - visibleTxCount)} More` : "Show Last 5"}
-            </button>
+          {transactions.length > PAGE_SIZE && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTxPage((p) => Math.max(0, p - 1))}
+                disabled={safeTxPage === 0}
+                className="rounded-full border border-[#cdd7de] px-3 py-1 text-[12px] font-bold text-[#3c4c58] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxPage((p) => Math.min(totalTxPages - 1, p + 1))}
+                disabled={safeTxPage >= totalTxPages - 1}
+                className="rounded-full bg-[#007db6] px-3 py-1 text-[12px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
           )}
         </div>
 
-        {lastFive.length === 0 ? (
-          <p className="px-4 py-9 text-center text-[15.5px] font-bold text-[#12242f]">
+        {pageTransactions.length === 0 ? (
+          <p className="px-4 py-9 text-center text-[14.5px] font-bold text-[#12242f]">
             You have no transactions
           </p>
         ) : (
           <ul className="mt-2 divide-y divide-[#eef1f4]">
-            {lastFive.map((tx) => (
-              <li key={tx.id} className="flex items-center justify-between gap-3 px-4 py-3">
+            {pageTransactions.map((tx) => (
+              <li key={tx.id}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTxId(tx.id)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13.5px] font-semibold text-[#12242f]">
                     {tx.merchant}
@@ -644,24 +677,98 @@ function AccountScreen({
                 >
                   {formatCurrency(tx.amount, true)}
                 </span>
+                </button>
               </li>
             ))}
           </ul>
         )}
       </div>
 
+      {selectedTx && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#0c1c26]/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setSelectedTxId(null)}
+        >
+          <div
+            className="boc-pop w-full max-w-md rounded-t-2xl bg-white p-6 shadow-2xl sm:rounded-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#007db6]">Transaction details</p>
+                <h3 className="mt-1 font-display text-lg font-bold text-[#12242f]">{selectedTx.merchant}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTxId(null)}
+                aria-label="Close details"
+                className="rounded-full p-1.5 text-[#5b6770] transition-colors hover:bg-[#eef2f5] hover:text-[#12242f]"
+              >
+                <CloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-xl bg-[#f4f6f8] p-4 text-center">
+              <p
+                className={`font-display text-3xl font-extrabold tabular-nums ${
+                  selectedTx.amount >= 0 ? "text-[#1e7b45]" : "text-[#12242f]"
+                }`}
+              >
+                {formatCurrency(selectedTx.amount, true)}
+              </p>
+              <p className="mt-1 text-[12px] font-semibold text-[#5b6770]">
+                {selectedTx.status} · {selectedTx.date}
+              </p>
+            </div>
+
+            <dl className="mt-5 divide-y divide-[#f0f3f6] text-[13px]">
+              {[
+                ["Reference", selectedTx.reference],
+                ["Method", selectedTx.method],
+                ["Category", selectedTx.category],
+                ...(selectedTx.memo ? [["Memo", selectedTx.memo]] : []),
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-4 py-2.5">
+                  <dt className="text-[#7a8894]">{k}</dt>
+                  <dd className="text-right font-semibold text-[#12242f]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="mt-6 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => stepSelectedTx(-1)}
+                disabled={selectedTxIndex <= 0}
+                className="rounded-full border border-[#cdd7de] px-3 py-1.5 text-[11px] font-bold text-[#3c4c58] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => stepSelectedTx(1)}
+                disabled={selectedTxIndex < 0 || selectedTxIndex >= transactions.length - 1}
+                className="rounded-full bg-[#007db6] px-3 py-1.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
 
       {/* ACCOUNT & ROUTING NUMBERS (Matches Screenshot 2 + masked *digits) */}
       <div className="px-4 py-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+          <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
             ACCOUNT & ROUTING NUMBERS
           </h2>
           <button
             type="button"
             onClick={() => setShowNumbers(!showNumbers)}
-            className="text-[15px] font-medium text-[#005a8c]"
+            className="text-[14px] font-medium text-[#005a8c]"
           >
             {showNumbers ? "Hide" : "Show"}
           </button>
@@ -669,14 +776,14 @@ function AccountScreen({
 
         <dl className="mt-5 space-y-4">
           <div className="grid grid-cols-2 items-center">
-            <dt className="text-[15px] text-[#5b6770]">Account Number</dt>
-            <dd className="font-sans text-[15px] font-bold text-[#12242f]">
+            <dt className="text-[14px] text-[#5b6770]">Account Number</dt>
+            <dd className="font-sans text-[14px] font-bold text-[#12242f]">
               {showNumbers ? account.fullAccountNumber : `*${account.mask.slice(-4)}`}
             </dd>
           </div>
           <div className="grid grid-cols-2 items-center">
-            <dt className="text-[15px] text-[#5b6770]">Routing Number</dt>
-            <dd className="font-sans text-[15px] font-bold text-[#12242f]">
+            <dt className="text-[14px] text-[#5b6770]">Routing Number</dt>
+            <dd className="font-sans text-[14px] font-bold text-[#12242f]">
               {showNumbers ? account.routingNumber : "*8200"}
             </dd>
           </div>
@@ -687,7 +794,7 @@ function AccountScreen({
 
       {/* ACCOUNT SUMMARY (Matches Screenshot 2) */}
       <div className="px-4 py-4">
-        <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+        <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
           ACCOUNT SUMMARY
         </h2>
         <dl className="mt-5 space-y-3.5">
@@ -699,8 +806,8 @@ function AccountScreen({
             ["Last Statement APY Earned", account.apy ? `${account.apy}%` : "0%"],
           ].map(([k, v]) => (
             <div key={k} className="grid grid-cols-2 items-center">
-              <dt className="text-[15px] text-[#5b6770]">{k}</dt>
-              <dd className="text-[15px] font-bold tabular-nums text-[#12242f]">{v}</dd>
+              <dt className="text-[14px] text-[#5b6770]">{k}</dt>
+              <dd className="text-[14px] font-bold tabular-nums text-[#12242f]">{v}</dd>
             </div>
           ))}
         </dl>

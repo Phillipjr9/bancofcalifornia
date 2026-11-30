@@ -352,7 +352,9 @@ export function TransactionLedger({
   const [filter, setFilter] = useState<"all" | "credits" | "debits" | "pending">("all");
   const [selectedTx, setSelectedTx] = useState<TransactionItem | null>(null);
   const [exported, setExported] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(20);
+  const [page, setPage] = useState(0);
+
+  const PAGE_SIZE = 20;
 
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
@@ -372,11 +374,22 @@ export function TransactionLedger({
     });
   }, [transactions, query, filter]);
 
-  const visibleFiltered = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  useEffect(() => {
+    setPage(0);
+    setSelectedTx(null);
+  }, [query, filter, transactions]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageStart = safePage * PAGE_SIZE;
+  const pageItems = useMemo(
+    () => filtered.slice(pageStart, pageStart + PAGE_SIZE),
+    [filtered, pageStart, PAGE_SIZE],
+  );
 
   const groups = useMemo(() => {
-    const pending = visibleFiltered.filter((t) => t.status === "Pending");
-    const posted = visibleFiltered.filter((t) => t.status !== "Pending");
+    const pending = pageItems.filter((t) => t.status === "Pending");
+    const posted = pageItems.filter((t) => t.status !== "Pending");
     const byDate = new Map<string, TransactionItem[]>();
     for (const t of posted) {
       const arr = byDate.get(t.date) ?? [];
@@ -387,7 +400,24 @@ export function TransactionLedger({
     if (pending.length) out.push({ label: "Pending transactions", items: pending, pending: true });
     for (const [date, items] of byDate) out.push({ label: date, items });
     return out;
-  }, [visibleFiltered]);
+  }, [pageItems]);
+
+  const selectedTxIndex = selectedTx
+    ? filtered.findIndex((t) => t.id === selectedTx.id)
+    : -1;
+
+  const canGoPrevTx = selectedTxIndex > 0;
+  const canGoNextTx = selectedTxIndex >= 0 && selectedTxIndex < filtered.length - 1;
+
+  const stepSelectedTx = (dir: -1 | 1) => {
+    if (!selectedTx) return;
+    const idx = filtered.findIndex((t) => t.id === selectedTx.id);
+    if (idx < 0) return;
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= filtered.length) return;
+    setSelectedTx(filtered[nextIdx]);
+    setPage(Math.floor(nextIdx / PAGE_SIZE));
+  };
 
   const exportCsv = () => {
     const header = "Date,Description,Category,Method,Status,Reference,Amount\n";
@@ -533,30 +563,28 @@ export function TransactionLedger({
         ))
       )}
 
-      {filtered.length > 20 && (
+      {filtered.length > PAGE_SIZE && (
         <div className="flex items-center justify-between border-t border-[#eef1f4] px-5 py-3.5 text-[12px]">
           <span className="text-[#7a8894]">
-            Showing {Math.min(visibleCount, filtered.length)} of {filtered.length} transactions
+            Showing {pageStart + 1}-{Math.min(pageStart + PAGE_SIZE, filtered.length)} of {filtered.length} transactions
           </span>
           <div className="flex items-center gap-2">
-            {visibleCount < filtered.length && (
-              <button
-                type="button"
-                onClick={() => setVisibleCount((c) => c + 20)}
-                className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
-              >
-                Show more
-              </button>
-            )}
-            {visibleCount > 20 && (
-              <button
-                type="button"
-                onClick={() => setVisibleCount(20)}
-                className="rounded-full border border-[#cdd7de] px-3.5 py-1.5 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
-              >
-                Show less
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={safePage === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="rounded-full border border-[#cdd7de] px-3.5 py-1.5 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages - 1}
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next
+            </button>
           </div>
         </div>
       )}
@@ -583,6 +611,25 @@ export function TransactionLedger({
                 className="rounded-full p-1.5 text-[#5b6770] transition-colors hover:bg-[#eef2f5] hover:text-[#12242f]"
               >
                 <CloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => stepSelectedTx(-1)}
+                disabled={!canGoPrevTx}
+                className="rounded-full border border-[#cdd7de] px-3 py-1.5 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => stepSelectedTx(1)}
+                disabled={!canGoNextTx}
+                className="rounded-full bg-[#007db6] px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
               </button>
             </div>
 

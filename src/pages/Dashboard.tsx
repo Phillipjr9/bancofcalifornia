@@ -181,10 +181,12 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     window.addEventListener("storage", syncAll);
     window.addEventListener("focus", syncAll);
     window.addEventListener("boc-db-hydrated", syncAll);
+    window.addEventListener("boc-profile-updated", syncAll);
     return () => {
       window.removeEventListener("storage", syncAll);
       window.removeEventListener("focus", syncAll);
       window.removeEventListener("boc-db-hydrated", syncAll);
+      window.removeEventListener("boc-profile-updated", syncAll);
     };
   }, []);
 

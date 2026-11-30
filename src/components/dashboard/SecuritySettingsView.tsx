@@ -1,9 +1,65 @@
 import { useState } from "react";
 import { formatCurrency } from "../../data/dashboardData";
+import { syncKeyToDatabase } from "../../lib/dbSync";
 import { CheckCircleIcon, LockKeyIcon, ShieldIcon } from "../icons";
 import { BellRingIcon, LandmarkIcon, SettingsGearIcon } from "./DashboardIcons";
 
+type CustomerRecord = {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+  phone?: string;
+  city?: string;
+};
+
 export function SecuritySettingsView() {
+  const [activeCustomer] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("boc-active-customer");
+      if (!raw) return { name: "Account Holder", email: "" };
+      const parsed = JSON.parse(raw) as { id?: string; name?: string; email?: string };
+      return {
+        id: parsed.id,
+        name: parsed.name || "Account Holder",
+        email: parsed.email || "",
+      };
+    } catch {
+      return { name: "Account Holder", email: "" };
+    }
+  });
+
+  const [matchedCustomer] = useState<CustomerRecord | null>(() => {
+    try {
+      const raw = window.localStorage.getItem("banc-admin:customers-v2");
+      if (!raw) return null;
+      const list = JSON.parse(raw) as CustomerRecord[];
+      if (!Array.isArray(list)) return null;
+      const lowerEmail = activeCustomer.email?.toLowerCase();
+      const lowerName = activeCustomer.name?.toLowerCase();
+      return (
+        list.find(
+          (c) =>
+            (activeCustomer.id && c.id === activeCustomer.id) ||
+            (lowerEmail && c.email?.toLowerCase() === lowerEmail) ||
+            (lowerName && c.name?.toLowerCase() === lowerName),
+        ) ?? null
+      );
+    } catch {
+      return null;
+    }
+  });
+
+  const [profileName, setProfileName] = useState(matchedCustomer?.name || activeCustomer.name || "");
+  const [profileEmail, setProfileEmail] = useState(matchedCustomer?.email || activeCustomer.email || "");
+  const [profileUsername, setProfileUsername] = useState(
+    matchedCustomer?.username || matchedCustomer?.email || activeCustomer.email || "",
+  );
+  const [profilePhone, setProfilePhone] = useState(matchedCustomer?.phone || "");
+  const [profileCity, setProfileCity] = useState(matchedCustomer?.city || "");
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [profileError, setProfileError] = useState("");
+
   const [stored] = useState(() => {
     try {
       const raw = localStorage.getItem("boc-demo-security-v1");
@@ -21,6 +77,67 @@ export function SecuritySettingsView() {
   const [largeDebitAlert, setLargeDebitAlert] = useState(stored.largeDebitAlert !== false);
   const [posPayAlert, setPosPayAlert] = useState(stored.posPayAlert !== false);
   const [saved, setSaved] = useState(false);
+
+  const saveProfile = () => {
+    const nextName = profileName.trim();
+    const nextEmail = profileEmail.trim();
+    const nextUser = profileUsername.trim();
+    const nextPhone = profilePhone.trim();
+    const nextCity = profileCity.trim();
+
+    if (!nextName) {
+      setProfileError("Name is required.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nextEmail)) {
+      setProfileError("Enter a valid email address.");
+      return;
+    }
+
+    setProfileError("");
+
+    try {
+      window.localStorage.setItem(
+        "boc-active-customer",
+        JSON.stringify({
+          id: activeCustomer.id,
+          name: nextName,
+          email: nextEmail,
+        }),
+      );
+
+      const raw = window.localStorage.getItem("banc-admin:customers-v2");
+      const list = raw ? (JSON.parse(raw) as CustomerRecord[]) : [];
+      if (Array.isArray(list) && list.length > 0) {
+        const lowerPrevEmail = activeCustomer.email?.toLowerCase();
+        const lowerPrevName = activeCustomer.name?.toLowerCase();
+        const updated = list.map((c) => {
+          const isTarget =
+            (activeCustomer.id && c.id === activeCustomer.id) ||
+            (lowerPrevEmail && c.email?.toLowerCase() === lowerPrevEmail) ||
+            (lowerPrevName && c.name?.toLowerCase() === lowerPrevName);
+          if (!isTarget) return c;
+          return {
+            ...c,
+            name: nextName,
+            email: nextEmail,
+            username: nextUser || nextEmail,
+            phone: nextPhone || c.phone || "Not provided",
+            city: nextCity || c.city || "Not provided",
+          };
+        });
+        window.localStorage.setItem("banc-admin:customers-v2", JSON.stringify(updated));
+        syncKeyToDatabase("banc-admin:customers-v2", updated);
+      }
+    } catch {
+      setProfileError("Could not save profile details on this device.");
+      return;
+    }
+
+    window.dispatchEvent(new Event("boc-profile-updated"));
+    setProfileSaved(true);
+    setTimeout(() => setProfileSaved(false), 2400);
+  };
 
   const save = () => {
     try {
@@ -83,6 +200,92 @@ export function SecuritySettingsView() {
       <div className="grid gap-6 xl:grid-cols-2">
         {/* Authentication & Treasury Controls */}
         <div className="space-y-6">
+          <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                  Profile Information
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#011a29]">
+                  Personal Details
+                </h2>
+              </div>
+              <ShieldIcon className="h-5 w-5 text-[#007db6]" />
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770]">
+                Full Name
+                <input
+                  type="text"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+              </label>
+
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770]">
+                Email
+                <input
+                  type="email"
+                  value={profileEmail}
+                  onChange={(e) => setProfileEmail(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+              </label>
+
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770]">
+                Username
+                <input
+                  type="text"
+                  value={profileUsername}
+                  onChange={(e) => setProfileUsername(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+              </label>
+
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770]">
+                Phone
+                <input
+                  type="text"
+                  value={profilePhone}
+                  onChange={(e) => setProfilePhone(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+              </label>
+
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770] sm:col-span-2">
+                City
+                <input
+                  type="text"
+                  value={profileCity}
+                  onChange={(e) => setProfileCity(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+              </label>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[11.5px]">
+                {profileError ? (
+                  <span className="font-semibold text-[#b3261e]">{profileError}</span>
+                ) : profileSaved ? (
+                  <span className="font-semibold text-[#16794a]">Profile updated successfully.</span>
+                ) : (
+                  <span className="text-[#5b6770]">Update your personal details used in profile and sign-in context.</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={saveProfile}
+                className="inline-flex items-center gap-2 rounded-full bg-[#007db6] px-4 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                {profileSaved ? <CheckCircleIcon className="h-4 w-4" /> : <ShieldIcon className="h-4 w-4" />}
+                {profileSaved ? "Profile Saved" : "Save Profile"}
+              </button>
+            </div>
+          </div>
+
           <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
             <div className="flex items-center justify-between">
               <div>

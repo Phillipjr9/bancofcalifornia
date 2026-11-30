@@ -184,7 +184,7 @@ export function DepositScreen({
       </header>
       <FdicStrip />
 
-      <h1 className="px-4 pt-4 text-[16px] font-bold uppercase tracking-[0.04em] text-[#5b6770]">
+      <h1 className="px-4 pt-4 text-[15px] font-bold uppercase tracking-[0.04em] text-[#5b6770]">
         DEPOSIT A CHECK
       </h1>
 
@@ -202,7 +202,7 @@ export function DepositScreen({
       ) : done ? (
         <div className="px-4 py-12 text-center">
           <AnimatedSuccessCheck />
-          <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Check Deposit Submitted</h2>
+          <h2 className="mt-5 text-[18px] font-bold text-[#12242f]">Check Deposit Submitted</h2>
           <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
             {formatCurrency(parsed)} deposited to {account.name} ({account.mask}). Confirmation
             emailed to <strong className="text-[#12242f]">{getActiveCustomerProfile().email}</strong>.
@@ -232,7 +232,7 @@ export function DepositScreen({
                 id="dep-acct"
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value as AccountId)}
-                className="w-full appearance-none bg-transparent text-[15.5px] font-extrabold uppercase text-[#12242f] outline-none"
+                className="w-full appearance-none bg-transparent text-[14.5px] font-extrabold uppercase text-[#12242f] outline-none"
               >
                 {depositAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -286,17 +286,17 @@ export function DepositScreen({
                     </>
                   )}
                 </label>
-                <p className="mt-3 text-[15.5px] font-extrabold text-[#12242f]">{tile.label}</p>
+                <p className="mt-3 text-[14.5px] font-extrabold text-[#12242f]">{tile.label}</p>
               </div>
             ))}
           </div>
 
           {/* Amount row */}
           <div className="flex items-center justify-between border-b border-[#e4e7eb] px-4 py-4">
-            <span className="text-[16px] font-extrabold text-[#12242f]">Amount</span>
+            <span className="text-[15px] font-extrabold text-[#12242f]">Amount</span>
             {editingAmount ? (
               <span className="flex items-center gap-1">
-                <span className="text-[16px] text-[#5b6770]">$</span>
+                <span className="text-[15px] text-[#5b6770]">$</span>
                 <input
                   autoFocus
                   inputMode="decimal"
@@ -304,14 +304,14 @@ export function DepositScreen({
                   onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
                   onBlur={() => setEditingAmount(false)}
                   placeholder="0.00"
-                  className="w-28 border-b-2 border-[#007db6] bg-transparent text-right text-[16px] font-semibold tabular-nums text-[#12242f] outline-none"
+                  className="w-28 border-b-2 border-[#007db6] bg-transparent text-right text-[15px] font-semibold tabular-nums text-[#12242f] outline-none"
                 />
               </span>
             ) : (
               <button
                 type="button"
                 onClick={() => setEditingAmount(true)}
-                className="flex items-center gap-2 text-[16px] tabular-nums text-[#5b6770]"
+                className="flex items-center gap-2 text-[15px] tabular-nums text-[#5b6770]"
               >
                 <span>{amount ? formatCurrency(parsed || 0) : "$ 0.00"}</span>
                 <ArrowRight className="h-4 w-4 text-[#5b6770]" />
@@ -433,7 +433,7 @@ export function PaymentScreen({
         >
           <ArrowLeftIcon className="h-5.5 w-5.5" />
         </button>
-        <h1 className="font-display text-[17px] font-bold text-white">Payment Detail</h1>
+        <h1 className="font-display text-[16px] font-bold text-white">Payment Detail</h1>
         <span className="w-10" aria-hidden />
       </header>
 
@@ -451,7 +451,7 @@ export function PaymentScreen({
       ) : done ? (
         <div className="px-4 py-14 text-center">
           <AnimatedSuccessCheck />
-          <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Payment Scheduled</h2>
+          <h2 className="mt-5 text-[18px] font-bold text-[#12242f]">Payment Scheduled</h2>
           <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
             {formatCurrency(parsed)} to <strong className="text-[#12242f]">{payee.name}</strong> from{" "}
             {from.shortName} ({from.mask}), sending {sendOn}.
@@ -481,7 +481,7 @@ export function PaymentScreen({
                 id="payee-select"
                 value={payeeIdx}
                 onChange={(e) => setPayeeIdx(Number(e.target.value))}
-                className="w-full appearance-none bg-transparent text-[15.5px] font-extrabold text-[#12242f] outline-none"
+                className="w-full appearance-none bg-transparent text-[14.5px] font-extrabold text-[#12242f] outline-none"
               >
                 {PAYEES_LIST.map((p, idx) => (
                   <option key={p.name} value={idx}>
@@ -499,7 +499,7 @@ export function PaymentScreen({
           <div className="divide-y divide-[#e4e7eb] border-y border-[#e4e7eb] bg-white">
             {/* Pay From row with account name + masked number + available balance */}
             <div className="flex items-center justify-between gap-4 px-4 py-4">
-              <span className="text-[16px] font-extrabold text-[#12242f]">Pay From</span>
+              <span className="text-[15px] font-extrabold text-[#12242f]">Pay From</span>
               <div className="flex items-center gap-2 text-right">
                 <div>
                   <select
@@ -632,12 +632,12 @@ export function MobileTransferScreen({
           <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-[14px] font-medium">
             <ArrowLeftIcon className="h-4 w-4" /> Back
           </button>
-          <span className="text-[15px] font-bold">Transfer Money</span>
+          <span className="text-[14px] font-bold">Transfer Money</span>
           <span className="w-12" />
         </div>
         <div className="px-4 py-10 text-center">
           <div className="mx-auto max-w-xs rounded-[14px] bg-white p-6 shadow-sm ring-1 ring-[#12242f]/8">
-            <p className="text-[15px] font-bold text-[#12242f]">Internal transfers need 2 accounts</p>
+            <p className="text-[14px] font-bold text-[#12242f]">Internal transfers need 2 accounts</p>
             <p className="mt-2 text-[13px] leading-relaxed text-[#4f6472]">
               You currently have {transferable.length} eligible deposit account{transferable.length === 1 ? "" : "s"}. Add another deposit account to transfer funds between accounts.
             </p>
@@ -705,7 +705,7 @@ export function MobileTransferScreen({
         >
           <ArrowLeftIcon className="h-5.5 w-5.5" />
         </button>
-        <h1 className="font-display text-[17px] font-bold text-white">Transfer Funds</h1>
+        <h1 className="font-display text-[16px] font-bold text-white">Transfer Funds</h1>
         <span className="w-10" aria-hidden />
       </header>
       <FdicStrip />
@@ -724,7 +724,7 @@ export function MobileTransferScreen({
       ) : done ? (
         <div className="px-4 py-14 text-center">
           <AnimatedSuccessCheck />
-          <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Transfer Completed</h2>
+          <h2 className="mt-5 text-[18px] font-bold text-[#12242f]">Transfer Completed</h2>
           <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
             {formatCurrency(parsed)} transferred from{" "}
             <strong className="text-[#12242f]">{fromAcc.shortName}</strong> to{" "}
@@ -850,7 +850,7 @@ export function MobileTransferScreen({
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-4">
-      <span className="text-[16px] font-extrabold text-[#12242f]">{label}</span>
+      <span className="text-[15px] font-extrabold text-[#12242f]">{label}</span>
       <span className="flex items-center gap-2">
         {children}
         <ArrowRight className="h-4 w-4 shrink-0 text-[#5b6770]" />
@@ -924,10 +924,10 @@ export function AlertsScreen({
   return (
     <div className="boc-pop">
       <header className="flex h-14 items-center justify-between bg-[#083b56] px-4">
-        <button type="button" onClick={onClose} className="text-[15px] font-medium text-white">
+        <button type="button" onClick={onClose} className="text-[14px] font-medium text-white">
           Close
         </button>
-        <h1 className="font-display text-[17px] font-bold text-white">Alerts</h1>
+        <h1 className="font-display text-[16px] font-bold text-white">Alerts</h1>
         <span className="w-10" aria-hidden />
       </header>
 
@@ -970,7 +970,7 @@ export function AlertsScreen({
             <select
               value={accountId}
               onChange={(e) => setAccountId(e.target.value as AccountId)}
-              className="min-w-0 flex-1 appearance-none bg-transparent text-[15px] font-medium uppercase text-[#12242f] outline-none"
+              className="min-w-0 flex-1 appearance-none bg-transparent text-[14px] font-medium uppercase text-[#12242f] outline-none"
               aria-label="Select account"
             >
               {accounts.map((a) => (
@@ -997,7 +997,7 @@ export function AlertsScreen({
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-[15.5px] font-bold text-[#3c4c58]">{g.title}</h2>
+                  <h2 className="text-[14.5px] font-bold text-[#3c4c58]">{g.title}</h2>
                   <p className="mt-1.5 text-[14px] text-[#3c4c58]">
                     {g.on ? `${g.enabled} of ${g.total} Alerts Enabled` : "No Alerts Enabled"}
                   </p>
@@ -1137,10 +1137,10 @@ export function DeliveryScreen({
   return (
     <div className="boc-pop">
       <header className="flex h-14 items-center justify-between bg-[#083b56] px-4">
-        <button type="button" onClick={onClose} className="text-[15px] font-medium text-white">
+        <button type="button" onClick={onClose} className="text-[14px] font-medium text-white">
           Close
         </button>
-        <h1 className="font-display text-[16px] font-bold text-white">Delivery Preferences</h1>
+        <h1 className="font-display text-[15px] font-bold text-white">Delivery Preferences</h1>
         <span className="w-10" aria-hidden />
       </header>
 
