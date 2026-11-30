@@ -62,6 +62,18 @@ export function OverviewView({
   onOpenModal: (m: ActionModalKind) => void;
   onOpenMessages: () => void;
 }) {
+  const now = new Date();
+  const todayLabel = now.toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  const signInTime = now.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
   const byId = (id: AccountRecord["id"]) => accounts.find((a) => a.id === id);
   const [railOpen, setRailOpen] = useState(true);
   const [justOpened, setJustOpened] = useState<{
@@ -194,7 +206,7 @@ export function OverviewView({
       {/* Greeting + quick actions */}
       <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-[12px] font-semibold text-[#7a8894]">Thursday, February 26, 2026</p>
+          <p className="text-[12px] font-semibold text-[#7a8894]">{todayLabel}</p>
           <h1 className="mt-1 font-display text-[1.7rem] font-bold leading-tight text-[#12242f] sm:text-[2rem]">
             Good afternoon,{" "}
             {(() => {
@@ -211,7 +223,7 @@ export function OverviewView({
             })()}
           </h1>
           <p className="mt-1 text-[13px] text-[#5b6770]">
-            Last sign-in: today, 8:42 AM · Irvine, CA · <span className="font-semibold text-[#1e7b45]">All accounts secure</span>
+            Last sign-in: today, {signInTime} · Irvine, CA · <span className="font-semibold text-[#1e7b45]">All accounts secure</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-4">

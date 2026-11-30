@@ -471,7 +471,10 @@ function HomeScreen({
           {visible.map((acc) => {
             const isLoan = acc.kind === "loan";
             const value = isLoan || acc.id === "business-card" ? acc.balance : acc.available;
-            const displayName = MOBILE_DISPLAY_NAMES[acc.id] ?? `${acc.name.toUpperCase()}-`;
+            const displayName =
+              acc.id === "checking" && acc.group === "business"
+                ? "BUSINESS CHECKING-"
+                : MOBILE_DISPLAY_NAMES[acc.id] ?? `${acc.name.toUpperCase()}-`;
             const balanceSub =
               acc.id === "cd" || acc.id === "savings" || isLoan || acc.id === "business-card"
                 ? "Current Balance"
@@ -574,6 +577,7 @@ function AccountScreen({
   const safeTxPage = Math.min(txPage, totalTxPages - 1);
   const txStart = safeTxPage * PAGE_SIZE;
   const pageTransactions = transactions.slice(txStart, txStart + PAGE_SIZE);
+  const lastStatementDate = transactions[0]?.date ?? "N/A";
 
   const selectedTxIndex = selectedTxId
     ? transactions.findIndex((tx) => tx.id === selectedTxId)
@@ -818,7 +822,7 @@ function AccountScreen({
           {[
             ["Current Balance", formatCurrency(account.balance)],
             ["Available Balance", formatCurrency(account.available)],
-            ["Last Statement Date", "01/11/2026"],
+            ["Last Statement Date", lastStatementDate],
             ["Last Statement Balance", formatCurrency(account.balance)],
             ["Last Statement APY Earned", account.apy ? `${account.apy}%` : "0%"],
           ].map(([k, v]) => (

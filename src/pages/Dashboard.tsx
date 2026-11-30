@@ -260,7 +260,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   };
 
   const executeTransfer = (payload: TransferPayload) => {
-    const today = "Feb 26, 2026";
+    const today = new Date().toISOString().slice(0, 10);
     const ref = `BOC-${Math.floor(100000 + Math.random() * 900000)}`;
     const newTxs: TransactionItem[] = [];
 
