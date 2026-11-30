@@ -1,0 +1,645 @@
+import { useState, type FormEvent } from "react";
+import { formatCurrency, type AccountRecord } from "../../data/dashboardData";
+import type { AccountId } from "../../lib/router";
+import { CloseIcon, InfoIcon } from "../icons";
+import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionAnimations";
+
+export type ActionModalKind =
+  | null
+  | { kind: "transfer"; defaultFrom?: AccountId; defaultTo?: AccountId }
+  | { kind: "zelle"; accountId: AccountId }
+  | { kind: "deposit"; accountId: AccountId }
+  | { kind: "wire"; accountId: AccountId }
+  | { kind: "credit-draw"; mode: "draw" | "repay" }
+  | {
+      kind: "pay-liability";
+      targetId: "mortgage" | "business-card" | "commercial-loan";
+      fromId: "checking" | "business-checking";
+      suggestedAmount: number;
+    };
+
+export type TransferPayload = {
+  fromId: AccountId | "external";
+  toId: AccountId | "external";
+  amount: number;
+  memo: string;
+  merchantLabel: string;
+  method:
+    | "Transfer"
+    | "Zelle®"
+    | "Mobile Deposit"
+    | "Wire"
+    | "Credit Draw"
+    | "Payment"
+    | "Reward Credit";
+};
+
+export function TransferModal({
+  modal,
+  accounts,
+  onClose,
+  onExecute,
+}: {
+  modal: ActionModalKind;
+  accounts: AccountRecord[];
+  onClose: () => void;
+  onExecute: (payload: TransferPayload) => void;
+}) {
+  const transferableDeposits = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+
+  const defaultFrom: AccountId =
+    modal?.kind === "transfer"
+      ? modal.defaultFrom ?? "checking"
+      : modal?.kind === "zelle" || modal?.kind === "wire"
+        ? modal.accountId
+        : modal?.kind === "pay-liability"
+          ? modal.fromId
+          : modal?.kind === "credit-draw" && modal.mode === "repay"
+            ? "business-checking"
+            : "business-credit";
+
+  const defaultTo: AccountId =
+    modal?.kind === "transfer"
+      ? modal.defaultTo ?? (defaultFrom === "checking" ? "savings" : "checking")
+      : modal?.kind === "deposit"
+        ? modal.accountId
+        : modal?.kind === "pay-liability"
+          ? modal.targetId
+          : modal?.kind === "credit-draw" && modal.mode === "draw"
+            ? "business-checking"
+            : "business-credit";
+
+  const [fromId, setFromId] = useState<AccountId>(defaultFrom);
+  const [toId, setToId] = useState<AccountId>(defaultTo);
+  const [amount, setAmount] = useState(
+    modal?.kind === "pay-liability"
+      ? String(modal.suggestedAmount)
+      : modal?.kind === "credit-draw"
+        ? "10000"
+        : modal?.kind === "wire"
+          ? "5000"
+          : "500",
+  );
+  const [recipient, setRecipient] = useState(
+    modal?.kind === "zelle"
+      ? "Elena Alvarez (elena@example.com)"
+      : modal?.kind === "wire"
+        ? "Pacific Packaging Partners LLC"
+        : "",
+  );
+  const [routing, setRouting] = useState("121000358");
+  const [checkNum, setCheckNum] = useState("1092");
+  const [memo, setMemo] = useState("");
+  const [error, setError] = useState("");
+  const [doneRef, setDoneRef] = useState<string | null>(null);
+  const [stage, setStage] = useState<"form" | "confirm" | "processing" | "done">("form");
+  const [pendingPayload, setPendingPayload] = useState<TransferPayload | null>(null);
+
+  if (!modal) return null;
+
+  const parsedAmount = Number.parseFloat(amount);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setError("Enter a valid dollar amount greater than $0.");
+      return;
+    }
+
+    if (modal.kind === "transfer") {
+      if (fromId === toId) {
+        setError("Choose two different accounts for an internal transfer.");
+        return;
+      }
+      const src = accounts.find((a) => a.id === fromId);
+      if (src && parsedAmount > src.available) {
+        setError(`Amount exceeds available funds (${formatCurrency(src.available)}).`);
+        return;
+      }
+      const dst = accounts.find((a) => a.id === toId);
+      setPendingPayload({
+        fromId,
+        toId,
+        amount: parsedAmount,
+        memo: memo.trim() || "Internal Demo Transfer",
+        merchantLabel: `Transfer ${src?.shortName} → ${dst?.shortName}`,
+        method: "Transfer",
+      });
+    } else if (modal.kind === "zelle") {
+      if (!recipient.trim()) {
+        setError("Enter a recipient name, email, or mobile number.");
+        return;
+      }
+      const src = accounts.find((a) => a.id === modal.accountId);
+      if (src && parsedAmount > src.available) {
+        setError(`Exceeds available checking balance (${formatCurrency(src.available)}).`);
+        return;
+      }
+      setPendingPayload({
+        fromId: modal.accountId,
+        toId: "external",
+        amount: parsedAmount,
+        memo: memo.trim() || "Sent instantly with Zelle®",
+        merchantLabel: `Zelle® to ${recipient.trim()}`,
+        method: "Zelle®",
+      });
+    } else if (modal.kind === "deposit") {
+      setPendingPayload({
+        fromId: "external",
+        toId: modal.accountId,
+        amount: parsedAmount,
+        memo: memo.trim() || `Mobile check capture #${checkNum || "1092"}`,
+        merchantLabel: `Mobile Check Deposit #${checkNum || "1092"}`,
+        method: "Mobile Deposit",
+      });
+    } else if (modal.kind === "wire") {
+      if (!recipient.trim()) {
+        setError("Enter a beneficiary business or recipient name.");
+        return;
+      }
+      const src = accounts.find((a) => a.id === modal.accountId);
+      if (src && parsedAmount > src.available) {
+        setError(`Exceeds available operating balance (${formatCurrency(src.available)}).`);
+        return;
+      }
+      setPendingPayload({
+        fromId: modal.accountId,
+        toId: "external",
+        amount: parsedAmount,
+        memo: memo.trim() || `ABA ${routing} · Dual-Control Demo Wire`,
+        merchantLabel: `Outbound Wire — ${recipient.trim()}`,
+        method: "Wire",
+      });
+    } else if (modal.kind === "credit-draw") {
+      const creditAcc = accounts.find((a) => a.id === "business-credit");
+      const bizChecking = accounts.find((a) => a.id === "business-checking");
+      if (modal.mode === "draw") {
+        if (creditAcc && parsedAmount > creditAcc.available) {
+          setError(`Exceeds remaining available credit (${formatCurrency(creditAcc.available)}).`);
+          return;
+        }
+        setPendingPayload({
+          fromId: "business-credit",
+          toId: "business-checking",
+          amount: parsedAmount,
+          memo: memo.trim() || "Working capital advance to Business Checking",
+          merchantLabel: "Credit Line Draw → Business Checking •••• 9340",
+          method: "Credit Draw",
+        });
+      } else {
+        if (creditAcc && parsedAmount > creditAcc.balance) {
+          setError(`Exceeds current principal drawn (${formatCurrency(creditAcc.balance)}).`);
+          return;
+        }
+        if (bizChecking && parsedAmount > bizChecking.available) {
+          setError(`Exceeds Business Checking available balance (${formatCurrency(bizChecking.available)}).`);
+          return;
+        }
+        setPendingPayload({
+          fromId: "business-checking",
+          toId: "business-credit",
+          amount: parsedAmount,
+          memo: memo.trim() || "Principal paydown from Business Checking",
+          merchantLabel: "Principal Payment to Commercial Credit Line •••• 2208",
+          method: "Payment",
+        });
+      }
+    } else if (modal.kind === "pay-liability") {
+      const src = accounts.find((a) => a.id === modal.fromId);
+      const target = accounts.find((a) => a.id === modal.targetId);
+      if (src && parsedAmount > src.available) {
+        setError(`Exceeds available funds in ${src.shortName} (${formatCurrency(src.available)}).`);
+        return;
+      }
+      if (target && parsedAmount > target.balance) {
+        setError(`Exceeds current remaining balance (${formatCurrency(target.balance)}).`);
+        return;
+      }
+      setPendingPayload({
+        fromId: modal.fromId,
+        toId: modal.targetId,
+        amount: parsedAmount,
+        memo: memo.trim() || `Scheduled online payment from ${src?.shortName} (${src?.mask})`,
+        merchantLabel: `Payment to ${target?.name} ${target?.mask}`,
+        method: "Payment",
+      });
+    }
+
+    setStage("confirm");
+  };
+
+  const accountLabel = (id: AccountId | "external"): string => {
+    if (id === "external") return recipient.trim() || "External recipient";
+    const acc = accounts.find((a) => a.id === id);
+    return acc ? `${acc.shortName} (${acc.mask})` : id;
+  };
+
+  const confirmVerb =
+    modal.kind === "transfer"
+      ? "Confirm Transfer"
+      : modal.kind === "zelle"
+        ? "Confirm & Send"
+        : modal.kind === "deposit"
+          ? "Confirm Deposit"
+          : modal.kind === "wire"
+            ? "Confirm & Send Wire"
+            : modal.kind === "credit-draw"
+              ? modal.mode === "draw"
+                ? "Confirm Draw"
+                : "Confirm Repayment"
+              : "Confirm Payment";
+
+  const processingNote =
+    modal.kind === "zelle"
+      ? "Delivered in minutes to the recipient's bank."
+      : modal.kind === "wire"
+        ? "Same business day if confirmed before the 2:00 PM PT cutoff."
+        : modal.kind === "deposit"
+          ? "Availability follows the bank's funds availability policy."
+          : "Posts immediately to your account ledger.";
+
+  const confirmExecute = () => {
+    if (!pendingPayload) return;
+    const payload = pendingPayload;
+    setStage("processing");
+    window.setTimeout(() => {
+      onExecute(payload);
+      setDoneRef(`BOC-DEMO-${Math.floor(100000 + Math.random() * 900000)}`);
+      setStage("done");
+    }, 1950);
+  };
+
+  const targetAccount =
+    modal.kind === "pay-liability" ? accounts.find((a) => a.id === modal.targetId) : null;
+  const paySourceAccount =
+    modal.kind === "pay-liability" ? accounts.find((a) => a.id === modal.fromId) : null;
+
+  const title =
+    modal.kind === "transfer"
+      ? "Transfer Between Accounts"
+      : modal.kind === "zelle"
+        ? "Send Money with Zelle®"
+        : modal.kind === "deposit"
+          ? "Mobile Check Deposit"
+          : modal.kind === "wire"
+            ? "Initiate Domestic Wire / ACH"
+            : modal.kind === "credit-draw"
+              ? modal.mode === "draw"
+                ? "Request Credit Line Draw"
+                : "Make Principal Repayment"
+              : `Make Payment — ${targetAccount?.shortName ?? "Account"}`;
+
+  return (
+    <div
+      className="anim-fade fixed inset-0 z-50 flex items-center justify-center bg-[#001b2c]/75 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="anim-modal w-full max-w-lg rounded-2xl border-t-4 border-[#007db6] bg-white p-6 shadow-2xl sm:p-7"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#007db6]">
+              Banking Action
+            </p>
+            <h2 className="mt-1 font-display text-xl font-black text-[#011a29]">{title}</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-sm p-1 text-[#5b6770] hover:bg-[#eef2f4] hover:text-[#011a29]"
+          >
+            <CloseIcon className="h-5 w-5" />
+          </button>
+        </div>
+
+        {stage === "processing" && pendingPayload ? (
+          <TransactionProcessingState
+            kind={
+              modal.kind === "deposit"
+                ? "deposit"
+                : modal.kind === "zelle"
+                  ? "zelle"
+                  : modal.kind === "wire"
+                    ? "wire"
+                    : modal.kind === "pay-liability"
+                      ? "payment"
+                      : "transfer"
+            }
+            title={
+              modal.kind === "deposit"
+                ? "Scanning & depositing check…"
+                : modal.kind === "zelle"
+                  ? "Sending instant Zelle® payment…"
+                  : modal.kind === "wire"
+                    ? "Transmitting domestic wire…"
+                    : modal.kind === "pay-liability"
+                      ? "Processing payment…"
+                      : modal.kind === "credit-draw"
+                        ? modal.mode === "draw"
+                          ? "Funding credit line draw…"
+                          : "Applying principal repayment…"
+                        : "Transferring funds…"
+            }
+            subtitle={`${accountLabel(pendingPayload.fromId)} → ${accountLabel(pendingPayload.toId)}`}
+            fromLabel={accountLabel(pendingPayload.fromId)}
+            toLabel={accountLabel(pendingPayload.toId)}
+            checkNumber={checkNum || "1092"}
+            amountLabel={formatCurrency(pendingPayload.amount)}
+          />
+        ) : stage === "done" && doneRef ? (
+          <div className="anim-stage mt-6 text-center">
+            <AnimatedSuccessCheck />
+            <h3 className="mt-4 font-display text-lg font-extrabold text-[#011a29]">
+              Transaction Completed
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5b6770]">
+              Your balances and transaction ledger have been updated immediately for{" "}
+              <strong className="text-[#011a29]">{formatCurrency(parsedAmount)}</strong>. No external
+              funds were moved.
+            </p>
+            <div className="mt-4 inline-block rounded-sm border border-[#d6dfe5] bg-[#f4f7f9] px-4 py-2 font-mono text-xs font-bold text-[#011a29]">
+              Confirmation: {doneRef}
+            </div>
+            <div className="mt-6">
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full rounded-full bg-[#007db6] py-3 text-xs font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                Return to Account Dashboard
+              </button>
+            </div>
+          </div>
+        ) : stage === "confirm" && pendingPayload ? (
+          <div className="anim-stage mt-6">
+            <div className="rounded-xl bg-[#001b2c] p-5 text-center text-white">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#7ed3f2]">
+                {pendingPayload.method}
+              </p>
+              <p className="mt-1.5 font-display text-3xl font-black tabular-nums">
+                {formatCurrency(pendingPayload.amount)}
+              </p>
+              <p className="mt-1 text-[11px] text-white/60">Review the details before confirming</p>
+            </div>
+
+            <dl className="mt-4 divide-y divide-[#eef1f4] rounded-xl border border-[#e8eef3] px-4 text-[12.5px]">
+              <div className="flex justify-between gap-4 py-3">
+                <dt className="text-[#7a8894]">From</dt>
+                <dd className="text-right font-bold text-[#011a29]">{accountLabel(pendingPayload.fromId)}</dd>
+              </div>
+              <div className="flex justify-between gap-4 py-3">
+                <dt className="text-[#7a8894]">To</dt>
+                <dd className="text-right font-bold text-[#011a29]">{accountLabel(pendingPayload.toId)}</dd>
+              </div>
+              <div className="flex justify-between gap-4 py-3">
+                <dt className="text-[#7a8894]">Description</dt>
+                <dd className="max-w-[60%] text-right font-semibold text-[#011a29]">{pendingPayload.merchantLabel}</dd>
+              </div>
+              {pendingPayload.memo && (
+                <div className="flex justify-between gap-4 py-3">
+                  <dt className="text-[#7a8894]">Memo</dt>
+                  <dd className="max-w-[60%] text-right font-semibold text-[#011a29]">{pendingPayload.memo}</dd>
+                </div>
+              )}
+              <div className="flex justify-between gap-4 py-3">
+                <dt className="text-[#7a8894]">When</dt>
+                <dd className="text-right font-semibold text-[#011a29]">{processingNote}</dd>
+              </div>
+              <div className="flex justify-between gap-4 py-3">
+                <dt className="text-[#7a8894]">Fee</dt>
+                <dd className="font-bold text-[#1e7b45]">$0.00</dd>
+              </div>
+            </dl>
+
+            <p className="mt-3 text-center text-[11px] leading-relaxed text-[#7a8894]">
+              Nothing is final until you confirm.
+            </p>
+
+            <div className="mt-5 grid grid-cols-[1fr_1.6fr] gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStage("form")}
+                className="rounded-full border border-[#cdd7de] py-3 text-xs font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                ← Back to edit
+              </button>
+              <button
+                type="button"
+                onClick={confirmExecute}
+                className="press rounded-full bg-[#007db6] py-3 text-xs font-bold text-white shadow-[0_8px_20px_-8px_rgba(0,125,182,0.7)] hover:bg-[#00608c]"
+              >
+                {confirmVerb} · {formatCurrency(pendingPayload.amount)}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-2.5 w-full py-1 text-[11.5px] font-bold text-[#7a8894] transition-colors hover:text-[#b3261e]"
+            >
+              Cancel transaction
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            <div className="flex gap-2.5 border-l-4 border-[#fcb900] bg-[#fffbef] p-3 text-[11px] text-[#5a4d20]">
+              <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#a58400]" />
+              <span>
+                Account details update in real time before confirmation.
+              </span>
+            </div>
+
+            {modal.kind === "transfer" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    From Account
+                  </label>
+                  <select
+                    value={fromId}
+                    onChange={(e) => setFromId(e.target.value as AccountId)}
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] bg-white px-3 text-xs font-semibold text-[#011a29] outline-none focus:border-[#007db6]"
+                  >
+                    {transferableDeposits.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.shortName} ({a.mask}) — {formatCurrency(a.available)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    To Account
+                  </label>
+                  <select
+                    value={toId}
+                    onChange={(e) => setToId(e.target.value as AccountId)}
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] bg-white px-3 text-xs font-semibold text-[#011a29] outline-none focus:border-[#007db6]"
+                  >
+                    {transferableDeposits.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.shortName} ({a.mask})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {modal.kind === "pay-liability" && targetAccount && paySourceAccount && (
+              <div className="rounded-sm bg-[#f4f7f9] p-3.5 text-xs space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-[#5b6770]">Pay From</span>
+                  <span className="font-bold text-[#011a29]">
+                    {paySourceAccount.shortName} ({paySourceAccount.mask}) ·{" "}
+                    {formatCurrency(paySourceAccount.available)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#5b6770]">Apply To</span>
+                  <span className="font-bold text-[#011a29]">
+                    {targetAccount.name} ({targetAccount.mask})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#5b6770]">Current Balance</span>
+                  <span className="font-mono font-extrabold text-[#007db6]">
+                    {formatCurrency(targetAccount.balance)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {(modal.kind === "zelle" || modal.kind === "wire") && (
+              <div>
+                <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                  {modal.kind === "zelle" ? "Recipient Name, Email, or Mobile" : "Beneficiary Name"}
+                </label>
+                <input
+                  value={recipient}
+                  onChange={(e) => setRecipient(e.target.value)}
+                  className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                />
+              </div>
+            )}
+
+            {modal.kind === "wire" && (
+              <div>
+                <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                  Receiving Bank ABA Routing
+                </label>
+                <input
+                  value={routing}
+                  onChange={(e) => setRouting(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                  className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 font-mono text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                />
+              </div>
+            )}
+
+            {modal.kind === "deposit" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    Check Number
+                  </label>
+                  <input
+                    value={checkNum}
+                    onChange={(e) => setCheckNum(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 font-mono text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <div className="flex h-11 w-full items-center justify-center rounded-sm border border-dashed border-[#007db6] bg-[#eef7fb] text-[11px] font-bold text-[#007db6]">
+                    Front & Back Endorsed
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {modal.kind === "credit-draw" && (
+              <div className="rounded-sm bg-[#f4f7f9] p-3.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-[#5b6770]">
+                    {modal.mode === "draw" ? "Funding Source" : "Pay From"}
+                  </span>
+                  <span className="font-bold text-[#011a29]">
+                    {modal.mode === "draw"
+                      ? "Commercial Line of Credit •••• 2208"
+                      : "Business Advantage Checking •••• 9340"}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex justify-between">
+                  <span className="text-[#5b6770]">
+                    {modal.mode === "draw" ? "Deposit Into" : "Apply To"}
+                  </span>
+                  <span className="font-bold text-[#011a29]">
+                    {modal.mode === "draw"
+                      ? "Business Advantage Checking •••• 9340"
+                      : "Commercial Line of Credit •••• 2208"}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                  Amount (USD)
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-bold text-[#5b6770]">
+                    $
+                  </span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] pl-7 pr-3 font-mono text-sm font-bold text-[#011a29] outline-none focus:border-[#007db6]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                  Memo / Reference
+                </label>
+                <input
+                  value={memo}
+                  onChange={(e) => setMemo(e.target.value)}
+                  placeholder="Optional note"
+                  className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                />
+              </div>
+            </div>
+
+            {error && (
+              <p className="rounded-sm bg-[#fdecec] px-3 py-2 text-xs font-bold text-[#b3261e]">
+                {error}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-xs font-bold text-[#51606c] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-full bg-[#007db6] px-6 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                Review & Continue
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,1307 @@
+import { useState } from "react";
+import { formatCurrency, type AccountRecord } from "../../../data/dashboardData";
+import type { TransferPayload } from "../TransferModal";
+import type { AccountId } from "../../../lib/router";
+import { ArrowLeftIcon, ArrowRight, CardIcon, CheckCircleIcon, ChevronDown } from "../../icons";
+import { UsersIcon } from "../DashboardIcons";
+import { FdicStrip, MobileBrandLockup } from "./MobileApp";
+import { AnimatedSuccessCheck, TransactionProcessingState } from "../TransactionAnimations";
+
+function CameraIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M4 8h3l2-3h6l2 3h3v11H4V8Z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. DEPOSIT A CHECK (Matches Screenshot 3 + fills all missing spots) */
+/* ------------------------------------------------------------------ */
+
+/* Shared review-and-confirm sheet used by deposit, bill pay, and transfers. */
+function ConfirmSheet({
+  title,
+  rows,
+  confirmLabel,
+  onConfirm,
+  onBack,
+}: {
+  title: string;
+  rows: [string, string][];
+  confirmLabel: string;
+  onConfirm: () => void;
+  onBack: () => void;
+}) {
+  return (
+    <div
+      className="anim-fade fixed inset-0 z-50 flex items-end justify-center bg-[#092238]/55 backdrop-blur-[1px] sm:items-center"
+      onClick={onBack}
+    >
+      <div
+        className="anim-sheet w-full max-w-md rounded-t-3xl bg-white p-5 pb-7 shadow-2xl sm:rounded-3xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#d5dde3] sm:hidden" aria-hidden />
+        <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#007db6]">
+          Review & confirm
+        </p>
+        <h3 className="mt-1 font-display text-lg font-extrabold text-[#12242f]">{title}</h3>
+        <dl className="mt-4 divide-y divide-[#eef1f4] rounded-xl border border-[#e8eef3] px-4">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4 py-2.5 text-[12.5px]">
+              <dt className="text-[#7a8894]">{k}</dt>
+              <dd className="max-w-[62%] text-right font-bold text-[#12242f]">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-center text-[11px] text-[#7a8894]">
+          Nothing is final until you confirm.
+        </p>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="press mt-4 w-full rounded-full bg-[#007db6] py-3.5 text-[13px] font-bold text-white shadow-[0_8px_20px_-8px_rgba(0,125,182,0.65)] active:bg-[#00608c]"
+        >
+          {confirmLabel}
+        </button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="mt-2 w-full py-2 text-[12px] font-bold text-[#51606c]"
+        >
+          ← Back to edit
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function DepositScreen({
+  accounts,
+  onExecuteTransfer,
+  onClose,
+}: {
+  accounts: AccountRecord[];
+  onExecuteTransfer: (p: TransferPayload) => void;
+  onClose: () => void;
+}) {
+  const depositAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+  const [accountId, setAccountId] = useState<AccountId>("checking");
+  const [front, setFront] = useState(false);
+  const [back, setBack] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [editingAmount, setEditingAmount] = useState(false);
+  const [done, setDone] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const account = accounts.find((a) => a.id === accountId) ?? depositAccounts[0];
+  const parsed = Number.parseFloat(amount);
+  const ready = front && back && !Number.isNaN(parsed) && parsed > 0 && parsed <= 2500;
+
+  const handleCapture = (side: "front" | "back") => {
+    if (side === "front") {
+      const next = !front;
+      setFront(next);
+      if (next && !amount) setAmount("450.00");
+    } else {
+      const next = !back;
+      setBack(next);
+      if (next && !amount) setAmount("450.00");
+    }
+  };
+
+  const submit = () => {
+    if (!ready) return;
+    onExecuteTransfer({
+      fromId: "external",
+      toId: accountId,
+      amount: parsed,
+      memo: "Mobile check deposit (front & back endorsed)",
+      merchantLabel: "Mobile Check Deposit #1094",
+      method: "Mobile Deposit",
+    });
+    setDone(true);
+  };
+
+  return (
+    <div className="boc-pop">
+      {confirming && (
+        <ConfirmSheet
+          title="Confirm check deposit"
+          rows={[
+            ["Deposit to", `${account.name} (${account.mask})`],
+            ["Amount", formatCurrency(parsed || 0)],
+            ["Check", "#1094 · front & back captured"],
+            ["Receipt", "marina.solano@example.com"],
+          ]}
+          confirmLabel={`Confirm Deposit · ${formatCurrency(parsed || 0)}`}
+          onConfirm={() => {
+            setConfirming(false);
+            setProcessing(true);
+            window.setTimeout(() => {
+              submit();
+              setProcessing(false);
+            }, 1950);
+          }}
+          onBack={() => setConfirming(false)}
+        />
+      )}
+      {/* Header (Matches Screenshot 3) */}
+      <header className="flex h-14 items-center justify-between bg-[#083b56] px-4">
+        <button type="button" onClick={onClose} className="text-[14.5px] font-medium text-white">
+          CANCEL
+        </button>
+        <MobileBrandLockup />
+        <span className="w-[74px]" aria-hidden />
+      </header>
+      <FdicStrip />
+
+      <h1 className="px-4 pt-4 text-[16px] font-bold uppercase tracking-[0.04em] text-[#5b6770]">
+        DEPOSIT A CHECK
+      </h1>
+
+      {processing ? (
+        <div className="px-4 py-10">
+          <TransactionProcessingState
+            kind="deposit"
+            title="Scanning & depositing check…"
+            subtitle={`Endorsing & posting to ${account.shortName}`}
+            toLabel={account.shortName}
+            checkNumber="1094"
+            amountLabel={formatCurrency(parsed || 0)}
+          />
+        </div>
+      ) : done ? (
+        <div className="px-4 py-12 text-center">
+          <AnimatedSuccessCheck />
+          <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Check Deposit Submitted</h2>
+          <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
+            {formatCurrency(parsed)} deposited to {account.name} ({account.mask}). Confirmation
+            emailed to <strong className="text-[#12242f]">marina.solano@example.com</strong>.
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-6 rounded-full bg-[#007db6] px-8 py-3 text-[13px] font-bold text-white"
+          >
+            Back to Accounts
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="mt-3 h-2 bg-[#f0f2f4]" aria-hidden />
+
+          {/* Account selector row with masked digits and available balance */}
+          <div className="flex items-center gap-4 border-y border-[#e4e7eb] px-4 py-4">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e8ecef] text-[#4a5568]">
+              <CardIcon className="h-6 w-6" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <label htmlFor="dep-acct" className="sr-only">
+                Deposit to account
+              </label>
+              <select
+                id="dep-acct"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value as AccountId)}
+                className="w-full appearance-none bg-transparent text-[15.5px] font-extrabold uppercase text-[#12242f] outline-none"
+              >
+                {depositAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.id === "checking" ? "VALUE PERSONAL CHECKING" : a.name.toUpperCase()} ({a.mask})
+                  </option>
+                ))}
+              </select>
+              <p className="mt-0.5 text-[13px] text-[#5b6770]">
+                Limits - Single: $2,500.00 · Avail: {formatCurrency(account.available)}
+              </p>
+            </div>
+            <ChevronDown className="h-5 w-5 shrink-0 text-[#8a97a1]" />
+          </div>
+
+          <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
+
+          {/* Front Check & Back Check capture tiles */}
+          <div className="grid grid-cols-2 divide-x divide-[#e4e7eb] border-y border-[#e4e7eb]">
+            {(
+              [
+                { side: "front", label: "Front Check", captured: front },
+                { side: "back", label: "Back Check", captured: back },
+              ] as const
+            ).map((tile) => (
+              <div key={tile.label} className="px-4 py-5">
+                <button
+                  type="button"
+                  onClick={() => handleCapture(tile.side)}
+                  className={`relative flex h-24 w-full flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg transition-colors ${
+                    tile.captured
+                      ? "border border-[#1e7b45]/40 bg-[#f2fbf6]"
+                      : "bg-[#f0f2f4] active:bg-[#e3e8ec]"
+                  }`}
+                >
+                  {tile.captured ? (
+                    <>
+                      <CheckCircleIcon className="h-6 w-6 text-[#1e7b45]" />
+                      <span className="font-mono text-[10px] font-bold text-[#12242f]">
+                        {tile.side === "front" ? "CHK #1094 · $450.00" : "ENDORSED: M. SOLANO"}
+                      </span>
+                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e7b45]">
+                        Captured (Tap to retake)
+                      </span>
+                    </>
+                  ) : (
+                    <CameraIcon className="h-7 w-7 text-[#005a8c]" />
+                  )}
+                </button>
+                <p className="mt-3 text-[15.5px] font-extrabold text-[#12242f]">{tile.label}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Amount row */}
+          <div className="flex items-center justify-between border-b border-[#e4e7eb] px-4 py-4">
+            <span className="text-[16px] font-extrabold text-[#12242f]">Amount</span>
+            {editingAmount ? (
+              <span className="flex items-center gap-1">
+                <span className="text-[16px] text-[#5b6770]">$</span>
+                <input
+                  autoFocus
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
+                  onBlur={() => setEditingAmount(false)}
+                  placeholder="0.00"
+                  className="w-28 border-b-2 border-[#007db6] bg-transparent text-right text-[16px] font-semibold tabular-nums text-[#12242f] outline-none"
+                />
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingAmount(true)}
+                className="flex items-center gap-2 text-[16px] tabular-nums text-[#5b6770]"
+              >
+                <span>{amount ? formatCurrency(parsed || 0) : "$ 0.00"}</span>
+                <ArrowRight className="h-4 w-4 text-[#5b6770]" />
+              </button>
+            )}
+          </div>
+
+          {/* Complete email receipt line */}
+          <div className="px-4 pb-2 pt-5">
+            <button
+              type="button"
+              onClick={() => ready && setConfirming(true)}
+              disabled={!ready}
+              className="w-full rounded-full bg-[#007db6] py-4 text-[14px] font-bold text-white shadow-[0_10px_24px_-10px_rgba(0,125,182,0.7)] transition-all enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#c6d1d8] disabled:shadow-none"
+            >
+              Continue
+            </button>
+            <p className="mt-2.5 text-center text-[11px] text-[#7a8894]">
+              You'll review and confirm on the next step.
+            </p>
+          </div>
+          <div className="min-h-[220px] bg-[#f4f5f7] px-4 py-4">
+            <p className="text-[13.5px] text-[#5b6770]">
+              A receipt will be emailed to{" "}
+              <span className="font-semibold text-[#12242f]">marina.solano@example.com</span>
+            </p>
+            {(!front || !back) && (
+              <p className="mt-3 text-[12px] text-[#7a8894]">
+                Tip: Tap <strong>Front Check</strong> and <strong>Back Check</strong> above to
+                simulate check photo capture, then tap <strong>Continue</strong> below.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. PAYMENT DETAIL / BILL PAY (Matches Screenshot 4 + Payee Name)   */
+/* ------------------------------------------------------------------ */
+
+const PAYEES_LIST = [
+  { name: "Southern California Edison", acct: "*3391", delivery: "4 Days to Deliver" },
+  { name: "Pacific Coast Mortgage Servicing", acct: "*6612", delivery: "2 Days to Deliver" },
+  { name: "Irvine Industrial Park LLC", acct: "*4108", delivery: "3 Days to Deliver" },
+  { name: "Cox Business Fiber", acct: "*9012", delivery: "2 Days to Deliver" },
+];
+
+export function PaymentScreen({
+  accounts,
+  onExecuteTransfer,
+  onClose,
+}: {
+  accounts: AccountRecord[];
+  onExecuteTransfer: (p: TransferPayload) => void;
+  onClose: () => void;
+}) {
+  const payFromAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+  const [payeeIdx, setPayeeIdx] = useState(0);
+  const [fromId, setFromId] = useState<AccountId>("checking");
+  const [sendOn, setSendOn] = useState("01/22/2026");
+  const [amount, setAmount] = useState("100.00");
+  const [description, setDescription] = useState("Monthly invoice #402");
+  const [frequency, setFrequency] = useState("One Time");
+  const [done, setDone] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const payee = PAYEES_LIST[payeeIdx] ?? PAYEES_LIST[0];
+  const parsed = Number.parseFloat(amount);
+  const from = accounts.find((a) => a.id === fromId) ?? payFromAccounts[0];
+  const ready = !Number.isNaN(parsed) && parsed > 0 && parsed <= from.available;
+
+  const submit = () => {
+    if (!ready) return;
+    onExecuteTransfer({
+      fromId,
+      toId: "external",
+      amount: parsed,
+      memo: description.trim() || `Bill Pay to ${payee.name}`,
+      merchantLabel: `Bill Pay — ${payee.name}`,
+      method: "Payment",
+    });
+    setDone(true);
+  };
+
+  return (
+    <div className="boc-pop">
+      {confirming && (
+        <ConfirmSheet
+          title="Confirm bill payment"
+          rows={[
+            ["Payee", `${payee.name} (${payee.acct})`],
+            ["Pay from", `${from.shortName} (${from.mask})`],
+            ["Send on", sendOn],
+            ["Amount", formatCurrency(parsed || 0)],
+            ["Frequency", frequency],
+            ["Delivery", payee.delivery],
+          ]}
+          confirmLabel={`Confirm Payment · ${formatCurrency(parsed || 0)}`}
+          onConfirm={() => {
+            setConfirming(false);
+            setProcessing(true);
+            window.setTimeout(() => {
+              submit();
+              setProcessing(false);
+            }, 1950);
+          }}
+          onBack={() => setConfirming(false)}
+        />
+      )}
+      <header className="flex h-14 items-center justify-between bg-[#083b56] px-3">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Go back"
+          className="flex h-10 w-10 items-center justify-center text-white"
+        >
+          <ArrowLeftIcon className="h-5.5 w-5.5" />
+        </button>
+        <h1 className="font-display text-[17px] font-bold text-white">Payment Detail</h1>
+        <span className="w-10" aria-hidden />
+      </header>
+
+      {processing ? (
+        <div className="px-4 py-10">
+          <TransactionProcessingState
+            kind="payment"
+            title="Sending bill payment…"
+            subtitle={`${from.shortName} → ${payee.name}`}
+            fromLabel={from.shortName}
+            toLabel={payee.name}
+            amountLabel={formatCurrency(parsed || 0)}
+          />
+        </div>
+      ) : done ? (
+        <div className="px-4 py-14 text-center">
+          <AnimatedSuccessCheck />
+          <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Payment Scheduled</h2>
+          <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
+            {formatCurrency(parsed)} to <strong className="text-[#12242f]">{payee.name}</strong> from{" "}
+            {from.shortName} ({from.mask}), sending {sendOn}.
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-6 rounded-full bg-[#007db6] px-8 py-3 text-[13px] font-bold text-white"
+          >
+            Back to Accounts
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="h-2 bg-[#f0f2f4]" aria-hidden />
+
+          {/* Payee Header Row — restores the Payee Name that was redacted in Screenshot 4 */}
+          <div className="flex items-center gap-4 border-y border-[#e4e7eb] bg-white px-4 py-4">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e8ecef] text-[#4a5568]">
+              <UsersIcon className="h-6 w-6" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <label htmlFor="payee-select" className="sr-only">
+                Select payee
+              </label>
+              <select
+                id="payee-select"
+                value={payeeIdx}
+                onChange={(e) => setPayeeIdx(Number(e.target.value))}
+                className="w-full appearance-none bg-transparent text-[15.5px] font-extrabold text-[#12242f] outline-none"
+              >
+                {PAYEES_LIST.map((p, idx) => (
+                  <option key={p.name} value={idx}>
+                    {p.name} ({p.acct})
+                  </option>
+                ))}
+              </select>
+              <p className="mt-0.5 text-[13.5px] text-[#5b6770]">{payee.delivery}</p>
+            </div>
+            <ChevronDown className="h-4.5 w-4.5 shrink-0 text-[#8a97a1]" />
+          </div>
+
+          <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
+
+          <div className="divide-y divide-[#e4e7eb] border-y border-[#e4e7eb] bg-white">
+            {/* Pay From row with account name + masked number + available balance */}
+            <div className="flex items-center justify-between gap-4 px-4 py-4">
+              <span className="text-[16px] font-extrabold text-[#12242f]">Pay From</span>
+              <div className="flex items-center gap-2 text-right">
+                <div>
+                  <select
+                    value={fromId}
+                    onChange={(e) => setFromId(e.target.value as AccountId)}
+                    className="appearance-none bg-transparent text-right text-[14.5px] font-medium uppercase text-[#5b6770] outline-none"
+                    aria-label="Pay from account"
+                  >
+                    {payFromAccounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.id === "checking" ? "VALUE PERSONAL CHECKING" : a.name.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[12px] text-[#8a97a1]">
+                    *{from.mask.slice(-4)} · Avail {formatCurrency(from.available)}
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-[#5b6770]" />
+              </div>
+            </div>
+
+            <Row label="Send On">
+              <input
+                value={sendOn}
+                onChange={(e) => setSendOn(e.target.value)}
+                className="w-28 bg-transparent text-right text-[15px] tabular-nums text-[#5b6770] outline-none"
+                aria-label="Send on date"
+              />
+            </Row>
+
+            <Row label="Amount">
+              <span className="flex items-center gap-0.5">
+                <span className="text-[15px] text-[#5b6770]">$</span>
+                <input
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
+                  className="w-20 bg-transparent text-right text-[15px] tabular-nums text-[#5b6770] outline-none"
+                  aria-label="Amount"
+                />
+              </span>
+            </Row>
+
+            <Row label="Description (optional)">
+              <input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Add memo"
+                className="w-40 bg-transparent text-right text-[14.5px] text-[#5b6770] outline-none placeholder:text-[#b6c0c8]"
+                aria-label="Description"
+              />
+            </Row>
+          </div>
+
+          <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
+
+          <div className="border-y border-[#e4e7eb] bg-white">
+            <Row label="Frequency">
+              <select
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value)}
+                className="appearance-none bg-transparent text-right text-[15px] text-[#5b6770] outline-none"
+                aria-label="Frequency"
+              >
+                {["One Time", "Weekly", "Biweekly", "Monthly"].map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+            </Row>
+          </div>
+
+          <div className="px-4 pb-2 pt-5">
+            <button
+              type="button"
+              onClick={() => ready && setConfirming(true)}
+              disabled={!ready}
+              className="w-full rounded-full bg-[#007db6] py-4 text-[14px] font-bold text-white shadow-[0_10px_24px_-10px_rgba(0,125,182,0.7)] transition-all enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#c6d1d8] disabled:shadow-none"
+            >
+              Continue
+            </button>
+            <p className="mt-2.5 text-center text-[11px] text-[#7a8894]">
+              You'll review and confirm on the next step.
+            </p>
+          </div>
+          <div className="min-h-[180px] bg-[#f4f5f7] px-4 pt-3">
+            {!ready && parsed > from.available && (
+              <p className="text-[12.5px] font-semibold text-[#b3261e]">
+                Amount exceeds the available balance in {from.shortName}.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. NATIVE MOBILE TRANSFERS SCREEN (Matches Payment Detail layout)  */
+/* ------------------------------------------------------------------ */
+
+export function MobileTransferScreen({
+  accounts,
+  onExecuteTransfer,
+  onClose,
+}: {
+  accounts: AccountRecord[];
+  onExecuteTransfer: (p: TransferPayload) => void;
+  onClose: () => void;
+}) {
+  const transferable = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+  const [fromId, setFromId] = useState<AccountId>("checking");
+  const [toId, setToId] = useState<AccountId>("savings");
+  const [sendOn, setSendOn] = useState("02/26/2026");
+  const [amount, setAmount] = useState("250.00");
+  const [memo, setMemo] = useState("Internal transfer");
+  const [frequency, setFrequency] = useState("One Time");
+  const [done, setDone] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const fromAcc = accounts.find((a) => a.id === fromId) ?? transferable[0];
+  const toAcc = accounts.find((a) => a.id === toId) ?? transferable[1];
+  const parsed = Number.parseFloat(amount);
+  const ready =
+    fromId !== toId && !Number.isNaN(parsed) && parsed > 0 && parsed <= fromAcc.available;
+
+  const submit = () => {
+    if (!ready) return;
+    onExecuteTransfer({
+      fromId,
+      toId,
+      amount: parsed,
+      memo: memo.trim() || `Mobile transfer (${frequency})`,
+      merchantLabel: `Transfer ${fromAcc.shortName} → ${toAcc.shortName}`,
+      method: "Transfer",
+    });
+    setDone(true);
+  };
+
+  return (
+    <div className="boc-pop">
+      {confirming && (
+        <ConfirmSheet
+          title="Confirm transfer"
+          rows={[
+            ["From", `${fromAcc.shortName} (${fromAcc.mask})`],
+            ["To", `${toAcc.shortName} (${toAcc.mask})`],
+            ["Date", sendOn],
+            ["Amount", formatCurrency(parsed || 0)],
+            ["Frequency", frequency],
+            ["Memo", memo.trim() || "—"],
+          ]}
+          confirmLabel={`Confirm Transfer · ${formatCurrency(parsed || 0)}`}
+          onConfirm={() => {
+            setConfirming(false);
+            setProcessing(true);
+            window.setTimeout(() => {
+              submit();
+              setProcessing(false);
+            }, 1950);
+          }}
+          onBack={() => setConfirming(false)}
+        />
+      )}
+      <header className="flex h-14 items-center justify-between bg-[#083b56] px-3">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Go back"
+          className="flex h-10 w-10 items-center justify-center text-white"
+        >
+          <ArrowLeftIcon className="h-5.5 w-5.5" />
+        </button>
+        <h1 className="font-display text-[17px] font-bold text-white">Transfer Funds</h1>
+        <span className="w-10" aria-hidden />
+      </header>
+      <FdicStrip />
+
+      {processing ? (
+        <div className="px-4 py-10">
+          <TransactionProcessingState
+            kind="transfer"
+            title="Transferring funds…"
+            subtitle={`${fromAcc.shortName} → ${toAcc.shortName}`}
+            fromLabel={fromAcc.shortName}
+            toLabel={toAcc.shortName}
+            amountLabel={formatCurrency(parsed || 0)}
+          />
+        </div>
+      ) : done ? (
+        <div className="px-4 py-14 text-center">
+          <AnimatedSuccessCheck />
+          <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Transfer Completed</h2>
+          <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
+            {formatCurrency(parsed)} transferred from{" "}
+            <strong className="text-[#12242f]">{fromAcc.shortName}</strong> to{" "}
+            <strong className="text-[#12242f]">{toAcc.shortName}</strong>.
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-6 rounded-full bg-[#007db6] px-8 py-3 text-[13px] font-bold text-white"
+          >
+            Back to Accounts
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
+          <div className="divide-y divide-[#e4e7eb] border-y border-[#e4e7eb] bg-white">
+            <Row label="Transfer From">
+              <div className="text-right">
+                <select
+                  value={fromId}
+                  onChange={(e) => setFromId(e.target.value as AccountId)}
+                  className="appearance-none bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
+                >
+                  {transferable.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.shortName} ({a.mask})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11.5px] text-[#8a97a1]">
+                  Avail: {formatCurrency(fromAcc.available)}
+                </p>
+              </div>
+            </Row>
+
+            <Row label="Transfer To">
+              <div className="text-right">
+                <select
+                  value={toId}
+                  onChange={(e) => setToId(e.target.value as AccountId)}
+                  className="appearance-none bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
+                >
+                  {transferable.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.shortName} ({a.mask})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11.5px] text-[#8a97a1]">
+                  Avail: {formatCurrency(toAcc.available)}
+                </p>
+              </div>
+            </Row>
+
+            <Row label="Transfer Date">
+              <input
+                value={sendOn}
+                onChange={(e) => setSendOn(e.target.value)}
+                className="w-28 bg-transparent text-right text-[15px] tabular-nums text-[#5b6770] outline-none"
+              />
+            </Row>
+
+            <Row label="Amount">
+              <span className="flex items-center gap-0.5">
+                <span className="text-[15px] text-[#5b6770]">$</span>
+                <input
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
+                  className="w-20 bg-transparent text-right text-[15px] tabular-nums text-[#5b6770] outline-none"
+                />
+              </span>
+            </Row>
+
+            <Row label="Memo (optional)">
+              <input
+                value={memo}
+                onChange={(e) => setMemo(e.target.value)}
+                className="w-40 bg-transparent text-right text-[14.5px] text-[#5b6770] outline-none"
+              />
+            </Row>
+
+            <Row label="Frequency">
+              <select
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value)}
+                className="appearance-none bg-transparent text-right text-[15px] text-[#5b6770] outline-none"
+              >
+                {["One Time", "Weekly", "Biweekly", "Monthly"].map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+            </Row>
+          </div>
+
+          <div className="px-4 pb-2 pt-5">
+            <button
+              type="button"
+              onClick={() => ready && setConfirming(true)}
+              disabled={!ready}
+              className="w-full rounded-full bg-[#007db6] py-4 text-[14px] font-bold text-white shadow-[0_10px_24px_-10px_rgba(0,125,182,0.7)] transition-all enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#c6d1d8] disabled:shadow-none"
+            >
+              Continue
+            </button>
+            <p className="mt-2.5 text-center text-[11px] text-[#7a8894]">
+              You'll review and confirm on the next step.
+            </p>
+          </div>
+          <div className="min-h-[160px] bg-[#f4f5f7] px-4 pt-3">
+            {fromId === toId && (
+              <p className="text-[12.5px] font-semibold text-[#b3261e]">
+                Please select two different accounts for your transfer.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-4 py-4">
+      <span className="text-[16px] font-extrabold text-[#12242f]">{label}</span>
+      <span className="flex items-center gap-2">
+        {children}
+        <ArrowRight className="h-4 w-4 shrink-0 text-[#5b6770]" />
+      </span>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. ALERTS SCREEN (Matches Screenshot 5 + Right-side Balance + Edit) */
+/* ------------------------------------------------------------------ */
+
+type AlertGroup = {
+  id: string;
+  title: string;
+  total: number;
+  enabled: number;
+  on: boolean;
+  threshold: string;
+  channel: string;
+};
+
+export function AlertsScreen({
+  accounts,
+  onClose,
+}: {
+  accounts: AccountRecord[];
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<"account" | "service">("account");
+  const [accountId, setAccountId] = useState<AccountId>("checking");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [groups, setGroups] = useState<AlertGroup[]>([
+    {
+      id: "transfer",
+      title: "Account Transfer Alerts",
+      total: 7,
+      enabled: 1,
+      on: true,
+      threshold: "$500.00",
+      channel: "Push & Email",
+    },
+    {
+      id: "balance",
+      title: "Balance Alerts",
+      total: 3,
+      enabled: 1,
+      on: true,
+      threshold: "$250.00",
+      channel: "SMS & Push",
+    },
+    {
+      id: "stop",
+      title: "Stop Pay Alerts",
+      total: 4,
+      enabled: 0,
+      on: false,
+      threshold: "All Stop Pays",
+      channel: "Email",
+    },
+  ]);
+
+  const toggle = (id: string) => {
+    setGroups((prev) =>
+      prev.map((g) => (g.id === id ? { ...g, on: !g.on, enabled: g.on ? 0 : 1 } : g)),
+    );
+  };
+
+  const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
+
+  return (
+    <div className="boc-pop">
+      <header className="flex h-14 items-center justify-between bg-[#083b56] px-4">
+        <button type="button" onClick={onClose} className="text-[15px] font-medium text-white">
+          Close
+        </button>
+        <h1 className="font-display text-[17px] font-bold text-white">Alerts</h1>
+        <span className="w-10" aria-hidden />
+      </header>
+
+      <div className="flex border-b border-[#e5eaee]" role="tablist" aria-label="Alert types">
+        {(
+          [
+            { id: "account", label: "Account Alerts" },
+            { id: "service", label: "Service Alerts" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`relative flex-1 py-3.5 text-[14.5px] font-semibold transition-colors ${
+              tab === t.id ? "text-[#12242f]" : "text-[#5b6770]"
+            }`}
+          >
+            {t.label}
+            {tab === t.id && (
+              <span className="absolute inset-x-4 bottom-0 h-[3px] bg-[#0065b3]" />
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div className="px-4 py-4">
+        <p className="text-[14.5px] leading-relaxed text-[#3c4c58]">
+          {tab === "account"
+            ? "Here is a list of available alerts and your current settings. You can add a new alert and change or delete an existing alert."
+            : "Service alerts cover security sign-ins, password changes, and statement notifications. Mandatory security alerts are always active."}
+        </p>
+
+        {/* Accounts Dropdown Box matching Screenshot 5 (`VALUE PERSONAL CHECKING` left + `Available... ▾` right) */}
+        <label className="mt-4 block rounded-md border border-[#d5dde3] bg-white px-3.5 py-2.5 shadow-2xs">
+          <span className="block text-[11.5px] text-[#5b6770]">Accounts</span>
+          <span className="mt-0.5 flex items-center justify-between gap-2">
+            <select
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value as AccountId)}
+              className="min-w-0 flex-1 appearance-none bg-transparent text-[15px] font-medium uppercase text-[#12242f] outline-none"
+              aria-label="Select account"
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.id === "checking" ? "VALUE PERSONAL CHECKING" : a.name.toUpperCase()} ({a.mask})
+                </option>
+              ))}
+            </select>
+            <span className="flex shrink-0 items-center gap-1.5 text-[14px] text-[#12242f]">
+              <span className="max-w-[110px] truncate">
+                Available {formatCurrency(account.available)}
+              </span>
+              <ChevronDown className="h-4 w-4 text-[#5b6770]" />
+            </span>
+          </span>
+        </label>
+
+        {/* Alert Cards */}
+        <div className="mt-4 space-y-4">
+          {groups.map((g) => (
+            <div
+              key={g.id}
+              className="rounded-lg border border-[#e2e7ec] bg-white p-4 shadow-[0_2px_6px_rgba(1,26,41,0.08)]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-[15.5px] font-bold text-[#3c4c58]">{g.title}</h2>
+                  <p className="mt-1.5 text-[14px] text-[#3c4c58]">
+                    {g.on ? `${g.enabled} of ${g.total} Alerts Enabled` : "No Alerts Enabled"}
+                  </p>
+                  {g.on && (
+                    <p className="mt-2.5 flex items-center gap-2 text-[14.5px] font-bold text-[#0c7a1f]">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-[#0c7a1f]">
+                        <svg
+                          viewBox="0 0 16 16"
+                          className="h-3 w-3 text-[#0c7a1f]"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2.2}
+                        >
+                          <path d="m3.5 8.5 3 3 6-6.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                      Alert On
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setEditingId(editingId === g.id ? null : g.id)}
+                  aria-label={`Configure ${g.title}`}
+                  className="rounded-md p-1.5 text-[#005a8c] transition-colors hover:bg-[#eaf5fb]"
+                >
+                  <PencilIcon className="h-5.5 w-5.5" />
+                </button>
+              </div>
+
+              {/* Expandable Alert Configuration Drawer when Edit Icon is tapped */}
+              {editingId === g.id && (
+                <div className="mt-3.5 border-t border-[#eef1f4] pt-3.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#5b6770]">Trigger Threshold:</span>
+                    <span className="font-bold text-[#12242f]">{g.threshold}</span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between">
+                    <span className="font-semibold text-[#5b6770]">Delivery Method:</span>
+                    <span className="font-bold text-[#12242f]">{g.channel}</span>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggle(g.id)}
+                      className={`rounded-full px-4 py-1.5 text-[11.5px] font-bold text-white ${
+                        g.on ? "bg-[#b3261e]" : "bg-[#0c7a1f]"
+                      }`}
+                    >
+                      {g.on ? "Turn Alert Off" : "Turn Alert On"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="text-[11.5px] font-bold text-[#005a8c]"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <p className="mt-6 text-[13.5px] leading-relaxed text-[#3c4c58]">
+          Check marks indicate a subscribed alert. Mandatory alerts cannot be deleted.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function PencilIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M11 4H4a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1v-7" />
+      <path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5Z" />
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. DELIVERY PREFERENCES (Matches Screenshot 6 + All Missing Values) */
+/* ------------------------------------------------------------------ */
+
+const DELIVERY_ROWS = [
+  { id: "checking", label: "PERSONAL CHECKING - *4821" },
+  { id: "household", label: "HOUSEHOLD CHECKING- *6102" },
+  { id: "basic", label: "BASIC CHECKING- *3319" },
+  { id: "savings", label: "PERSONAL SAVINGS- *7104" },
+  { id: "business-checking", label: "BUSINESS CHECKING- *9340" },
+];
+
+export function DeliveryScreen({
+  accounts: _accounts,
+  onClose,
+}: {
+  accounts: AccountRecord[];
+  onClose: () => void;
+}) {
+  const [email, setEmail] = useState("marina.solano@example.com");
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [docType, setDocType] = useState<"statements" | "tax">("statements");
+  const [enableAll, setEnableAll] = useState(true);
+  const [methods, setMethods] = useState<Record<string, "online" | "paper">>(() =>
+    Object.fromEntries(DELIVERY_ROWS.map((r) => [r.id, "online" as const])),
+  );
+  const [showEsignModal, setShowEsignModal] = useState(false);
+  const [consent, setConsent] = useState(true);
+  const [saved, setSaved] = useState(false);
+
+  const toggleAllOnline = () => {
+    const next = !enableAll;
+    setEnableAll(next);
+    if (next) {
+      setMethods(Object.fromEntries(DELIVERY_ROWS.map((r) => [r.id, "online" as const])));
+    }
+  };
+
+  const submit = () => {
+    if (!consent) return;
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
+
+  return (
+    <div className="boc-pop">
+      <header className="flex h-14 items-center justify-between bg-[#083b56] px-4">
+        <button type="button" onClick={onClose} className="text-[15px] font-medium text-white">
+          Close
+        </button>
+        <h1 className="font-display text-[16px] font-bold text-white">Delivery Preferences</h1>
+        <span className="w-10" aria-hidden />
+      </header>
+
+      <div className="px-4 py-4">
+        <p className="text-[13px] leading-relaxed text-[#3c4c58]">
+          Please provide the information below. If you change a statement delivery method to
+          &quot;Online&quot;, please indicate that you have read our service agreement and
+          disclosure information. Click &quot;Submit&quot; to save your changes.
+        </p>
+
+        <h2 className="mt-4 text-[14.5px] font-bold text-[#12242f]">Email</h2>
+        <p className="mt-1 text-[13px] text-[#3c4c58]">
+          Your email address is required if an account&apos;s statement delivery method is
+          &quot;Online&quot;.
+        </p>
+
+        {/* Primary Email with actual value (redacted in screenshot) + inline Edit */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[13.5px]">
+            <span className="font-bold text-[#12242f]">Primary Email: </span>
+            {editingEmail ? (
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                onBlur={() => setEditingEmail(false)}
+                autoFocus
+                className="rounded border border-[#0065b3] px-2 py-0.5 text-[13.5px] text-[#12242f] outline-none"
+              />
+            ) : (
+              <span className="font-semibold text-[#0065b3]">{email}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditingEmail(!editingEmail)}
+            className="text-[12px] font-bold text-[#0065b3] underline"
+          >
+            {editingEmail ? "Done" : "Change Email"}
+          </button>
+        </div>
+
+        {/* Segmented buttons: Statements and Notices | Tax Forms */}
+        <div className="mt-4 inline-flex overflow-hidden rounded-md border border-[#cdd7de]">
+          {(
+            [
+              { id: "statements", label: "Statements and Notices" },
+              { id: "tax", label: "Tax Forms" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setDocType(t.id)}
+              className={`px-4 py-2.5 text-[13px] font-medium transition-colors ${
+                docType === t.id ? "bg-[#0065b3] text-white" : "bg-white text-[#12242f]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Portfolio name (redacted in screenshot, now populated) */}
+        <p className="mt-6 text-[13.5px] text-[#3c4c58]">
+          Portfolio:{" "}
+          <strong className="font-bold text-[#12242f]">
+            MARINA SOLANO — PERSONAL &amp; COMMERCIAL (#884920)
+          </strong>
+        </p>
+
+        {/* Enable Online For All Accounts Toggle */}
+        <div className="mt-3 flex items-center gap-3">
+          <span className="text-[13.5px] font-bold text-[#12242f]">
+            Enable Online For All Accounts
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enableAll}
+            onClick={toggleAllOnline}
+            className={`relative inline-flex h-7 w-14 items-center rounded-full border border-[#c5cdd4] transition-colors ${
+              enableAll ? "bg-[#0065b3]" : "bg-[#e9edf0]"
+            }`}
+          >
+            <span
+              className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                enableAll ? "translate-x-7" : "translate-x-0.5"
+              }`}
+            />
+            <span
+              className={`absolute text-[11px] font-semibold ${
+                enableAll ? "left-2 text-white" : "right-2 text-[#3c4c58]"
+              }`}
+            >
+              {enableAll ? "Yes" : "No"}
+            </span>
+          </button>
+        </div>
+
+        {/* Account Table matching Screenshot 6 */}
+        <table className="mt-4 w-full overflow-hidden border border-[#e2e7ec] text-[12.5px]">
+          <thead>
+            <tr className="bg-[#eeeeee] text-left font-bold text-[#3c4c58]">
+              <th className="px-3.5 py-2.5">Account</th>
+              <th className="px-3.5 py-2.5 text-center">Online</th>
+              <th className="px-3.5 py-2.5 text-center">Paper</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#eef1f4] bg-white">
+            {DELIVERY_ROWS.map((row) => (
+              <tr key={row.id}>
+                <td className="px-3.5 py-3.5 font-medium uppercase leading-snug text-[#3c4c58]">
+                  {row.label}
+                </td>
+                {(["online", "paper"] as const).map((m) => (
+                  <td key={m} className="px-3.5 py-3.5 text-center">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={methods[row.id] === m}
+                      aria-label={`${row.label} ${m}`}
+                      onClick={() => {
+                        setMethods((prev) => ({ ...prev, [row.id]: m }));
+                        if (m === "paper") setEnableAll(false);
+                      }}
+                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
+                        methods[row.id] === m ? "border-[#0065b3]" : "border-[#8a97a1]"
+                      }`}
+                    >
+                      {methods[row.id] === m && (
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#0065b3]" />
+                      )}
+                    </button>
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* Service Agreement Fieldset with working + View Electronic Consent */}
+        <fieldset className="mt-6 rounded-sm border border-[#e2e7ec] p-4">
+          <legend className="px-1.5 text-[13.5px] font-bold text-[#3c4c58]">
+            Service Agreement and Disclosure Information
+          </legend>
+          <button
+            type="button"
+            onClick={() => setShowEsignModal(!showEsignModal)}
+            className="flex items-center gap-1.5 text-[13px] font-medium text-[#0065b3] hover:underline"
+          >
+            <span className="flex h-4 w-4 items-center justify-center rounded-full border border-[#0065b3] text-[11px] leading-none">
+              {showEsignModal ? "−" : "+"}
+            </span>
+            <span>View Electronic Consent</span>
+          </button>
+
+          {showEsignModal && (
+            <div className="mt-3 rounded-md border border-[#d5dde3] bg-[#f8fafc] p-3 text-[12px] leading-relaxed text-[#3c4c58]">
+              <strong className="block text-[#12242f]">
+                ESIGN Act Electronic Statement Disclosure
+              </strong>
+              By enrolling in Online Statements and Notices, you consent to receive periodic
+              account statements, legal notices, and tax documents (1099-INT / 1098) electronically
+              through Banc of California Online Banking. Paper copies may be requested at any time.
+              Confirmation Code: <span className="font-mono font-bold">BOC-ESIGN-2026</span>.
+            </div>
+          )}
+
+          <p className="mt-3 text-[12.5px] leading-relaxed text-[#3c4c58]">
+            For each account that you have specified the &quot;Online&quot; delivery method, a
+            paper copy of the document will no longer be produced. We ask that you read our ESIGN
+            Consent Agreement information and select the following box to indicate that you agree
+            to the terms of use.
+          </p>
+          <label className="mt-3 flex cursor-pointer items-center gap-2.5 text-[13px] text-[#5b6770]">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+              className="h-4 w-4 accent-[#0065b3]"
+            />
+            <span>I have read and agree to the terms of the Agreement</span>
+          </label>
+        </fieldset>
+
+        {saved && (
+          <p className="mt-4 flex items-center gap-2 rounded-md bg-[#e9f7ef] px-3.5 py-2.5 text-[13px] font-bold text-[#1e7b45]">
+            <CheckCircleIcon className="h-4.5 w-4.5" />
+            Delivery preferences saved for all selected accounts.
+          </p>
+        )}
+
+        <div className="mt-5 flex items-center gap-3 pb-4">
+          <button
+            type="button"
+            onClick={submit}
+            disabled={!consent}
+            className="rounded-full bg-[#005a9e] px-8 py-2.5 text-[13.5px] font-semibold text-white transition-colors hover:bg-[#004880] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Submit
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-[#b6c0c8] bg-white px-7 py-2.5 text-[13.5px] font-medium text-[#12242f]"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

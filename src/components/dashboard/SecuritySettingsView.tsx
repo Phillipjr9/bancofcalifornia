@@ -1,0 +1,278 @@
+import { useState } from "react";
+import { formatCurrency } from "../../data/dashboardData";
+import { CheckCircleIcon, LockKeyIcon, ShieldIcon } from "../icons";
+import { BellRingIcon, LandmarkIcon, SettingsGearIcon } from "./DashboardIcons";
+
+export function SecuritySettingsView() {
+  const [stored] = useState(() => {
+    try {
+      const raw = localStorage.getItem("boc-demo-security-v1");
+      return raw ? (JSON.parse(raw) as Record<string, boolean | number>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [passkeyEnabled, setPasskeyEnabled] = useState(stored.passkeyEnabled !== false);
+  const [hardwareToken, setHardwareToken] = useState(stored.hardwareToken !== false);
+  const [wireDualControl, setWireDualControl] = useState(stored.wireDualControl !== false);
+  const [wireThreshold, setWireThreshold] = useState(
+    typeof stored.wireThreshold === "number" ? stored.wireThreshold : 10000,
+  );
+  const [largeDebitAlert, setLargeDebitAlert] = useState(stored.largeDebitAlert !== false);
+  const [posPayAlert, setPosPayAlert] = useState(stored.posPayAlert !== false);
+  const [saved, setSaved] = useState(false);
+
+  const save = () => {
+    try {
+      localStorage.setItem(
+        "boc-demo-security-v1",
+        JSON.stringify({
+          passkeyEnabled,
+          hardwareToken,
+          wireDualControl,
+          wireThreshold,
+          largeDebitAlert,
+          posPayAlert,
+        }),
+      );
+    } catch {
+      /* storage unavailable */
+    }
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2400);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header Banner */}
+      <div className="boc-pop relative overflow-hidden rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)] sm:p-8">
+        <div
+          className="absolute inset-x-0 top-0 h-1"
+          style={{ background: "linear-gradient(90deg, #007db6 0%, #30bced 100%)" }}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#007db6]">
+              Unified Profile & Security Center
+            </p>
+            <h1 className="mt-2 font-display text-2xl font-bold text-[#12242f] sm:text-3xl">
+              Security, Alerts & Linked Accounts
+            </h1>
+            <p className="mt-1 text-xs text-[#5b6770]">
+              Applies across your Personal and Golden Coast Provisions LLC commercial accounts.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={save}
+            className="inline-flex items-center gap-2 rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
+          >
+            {saved ? (
+              <>
+                <CheckCircleIcon className="h-4 w-4" /> Preferences Saved
+              </>
+            ) : (
+              <>
+                <SettingsGearIcon className="h-4 w-4" /> Save Preferences
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        {/* Authentication & Treasury Controls */}
+        <div className="space-y-6">
+          <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                  Multi-Factor Authentication
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#011a29]">
+                  Sign-In & Wire Protection
+                </h2>
+              </div>
+              <LockKeyIcon className="h-5 w-5 text-[#007db6]" />
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <SettingToggle
+                title="Biometric Passkey / Face ID"
+                desc="Primary sign-in factor for personal & mobile banking"
+                checked={passkeyEnabled}
+                onChange={() => setPasskeyEnabled(!passkeyEnabled)}
+              />
+              <SettingToggle
+                title="Commercial Soft Token (VIP Access)"
+                desc="Required to release outbound Fedwires and ACH payroll batches"
+                checked={hardwareToken}
+                onChange={() => setHardwareToken(!hardwareToken)}
+              />
+              <SettingToggle
+                title="Dual-Control Approval on Business Wires"
+                desc="Require second authorized signer before releasing funds"
+                checked={wireDualControl}
+                onChange={() => setWireDualControl(!wireDualControl)}
+              />
+
+              <div className="rounded-sm bg-[#f4f7f9] p-4">
+                <div className="flex justify-between text-xs">
+                  <span className="font-bold text-[#011a29]">Dual-Control Wire Threshold</span>
+                  <span className="font-mono font-extrabold text-[#007db6]">
+                    {formatCurrency(wireThreshold)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1000}
+                  max={50000}
+                  step={1000}
+                  value={wireThreshold}
+                  onChange={(e) => setWireThreshold(Number(e.target.value))}
+                  className="mt-2.5 w-full accent-[#007db6]"
+                />
+                <p className="mt-1 text-[10.5px] text-[#5b6770]">
+                  Any business wire above {formatCurrency(wireThreshold)} enters the Dual-Control queue.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Real-Time Alerts */}
+          <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                  SMS & Push Notifications
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#011a29]">
+                  Account Alert Rules
+                </h2>
+              </div>
+              <BellRingIcon className="h-5 w-5 text-[#007db6]" />
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <SettingToggle
+                title="Large Debit / Wire Alerts ($500+)"
+                desc="Instant SMS & push alert for withdrawals or card authorizations"
+                checked={largeDebitAlert}
+                onChange={() => setLargeDebitAlert(!largeDebitAlert)}
+              />
+              <SettingToggle
+                title="Positive Pay Morning Exception Digest"
+                desc="Daily 8:00 AM PT email & SMS if check discrepancies appear"
+                checked={posPayAlert}
+                onChange={() => setPosPayAlert(!posPayAlert)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Linked External Accounts & Session Log */}
+        <div className="space-y-6">
+          <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                  External ACH Funding Sources
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#011a29]">
+                  Linked External Institutions
+                </h2>
+              </div>
+              <LandmarkIcon className="h-5 w-5 text-[#007db6]" />
+            </div>
+            <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
+              {[
+                { bank: "Vanguard Institutional Treasury", mask: "•••• 8910", status: "Verified Micro-Deposit" },
+                { bank: "Fidelity Brokerage Personal Cash", mask: "•••• 4402", status: "Verified Instant Link" },
+              ].map((ext) => (
+                <li key={ext.bank} className="flex items-center justify-between py-3">
+                  <div>
+                    <p className="font-bold text-[#011a29]">{ext.bank}</p>
+                    <p className="text-[11px] text-[#5b6770]">
+                      {ext.mask} · {ext.status}
+                    </p>
+                  </div>
+                  <span className="rounded-xs bg-[#e6f4ea] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#16794a]">
+                    Active
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Recent Session Audit */}
+          <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                  Device & Access Audit
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#011a29]">
+                  Recent Sign-In Activity
+                </h2>
+              </div>
+              <ShieldIcon className="h-5 w-5 text-[#16794a]" />
+            </div>
+            <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
+              {[
+                { device: "Current Browser Session", loc: "Irvine, CA", time: "Active now", ok: true },
+                { device: "iPhone 16 Pro · Banc of California App", loc: "Newport Beach, CA", time: "Yesterday · 6:12 PM PT", ok: true },
+                { device: "MacBook Pro · Treasury Portal", loc: "Santa Ana, CA", time: "Feb 24 · 9:04 AM PT", ok: true },
+              ].map((s) => (
+                <li key={s.device} className="flex items-center justify-between gap-3 py-3">
+                  <div>
+                    <p className="font-bold text-[#011a29]">{s.device}</p>
+                    <p className="text-[11px] text-[#5b6770]">
+                      {s.loc} · {s.time}
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-extrabold uppercase text-[#16794a]">Verified</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingToggle({
+  title,
+  desc,
+  checked,
+  onChange,
+}: {
+  title: string;
+  desc: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-sm border border-[#e5eaee] p-3.5">
+      <div>
+        <p className="text-xs font-bold text-[#011a29]">{title}</p>
+        <p className="text-[10.5px] text-[#5b6770]">{desc}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={onChange}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+          checked ? "bg-[#007db6]" : "bg-[#c6d1d8]"
+        }`}
+      >
+        <span
+          className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+            checked ? "translate-x-4.5" : "translate-x-0.5"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}

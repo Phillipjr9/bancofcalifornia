@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from "react";
+import { CheckCircleIcon, CloseIcon, ShieldIcon } from "../icons";
+import { SendIcon } from "./DashboardIcons";
+
+type Message = {
+  id: string;
+  from: "banker" | "you";
+  author: string;
+  time: string;
+  body: string;
+};
+
+const SEEDED: Message[] = [
+  {
+    id: "m1",
+    from: "banker",
+    author: "Elena Morales · Relationship Manager",
+    time: "Feb 24 · 9:12 AM",
+    body: "Hi Marina — your Q1 treasury review is ready. Operating balances are averaging $272k, so I'd suggest sweeping anything above $250k into the 4.15% money market. Want me to enable the nightly sweep?",
+  },
+  {
+    id: "m2",
+    from: "you",
+    author: "You",
+    time: "Feb 24 · 10:03 AM",
+    body: "Yes, let's keep a $250k floor in checking and sweep the rest. Also, can we raise Rachel's ACH draft limit before the March supplier run?",
+  },
+  {
+    id: "m3",
+    from: "banker",
+    author: "Elena Morales · Relationship Manager",
+    time: "Feb 25 · 4:41 PM",
+    body: "Done — sweep is active and Rachel's draft limit request is with our treasury team (typically one business day). I also flagged two Positive Pay exceptions on today's presentment file for your review in Business Checking.",
+  },
+];
+
+export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [messages, setMessages] = useState<Message[]>(SEEDED);
+  const [draft, setDraft] = useState("");
+  const [sentFlash, setSentFlash] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [open, messages.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const send = () => {
+    const text = draft.trim();
+    if (!text) return;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `m-${Date.now()}`,
+        from: "you",
+        author: "You",
+        time: "Just now",
+        body: text,
+      },
+    ]);
+    setDraft("");
+    setSentFlash(true);
+    setTimeout(() => setSentFlash(false), 2400);
+    // Simulated banker acknowledgement keeps the thread alive in the demo.
+    setTimeout(() => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `m-auto-${Date.now()}`,
+          from: "banker",
+          author: "Elena Morales · Relationship Manager",
+          time: "Just now",
+          body: "Thanks, Marina — your message has been received by the commercial banking team.",
+        },
+      ]);
+    }, 1400);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex justify-end bg-[#0c1c26]/45 backdrop-blur-[2px]" onClick={onClose}>
+      <aside
+        className="boc-drawer flex h-full w-full max-w-md flex-col bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        aria-label="Secure messages"
+      >
+        <header className="flex items-center justify-between border-b border-[#eef1f4] px-5 py-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0b3450] font-display text-[13px] font-bold text-white">
+              EM
+            </span>
+            <div>
+              <h2 className="font-display text-[15px] font-bold text-[#12242f]">Messages</h2>
+              <p className="text-[11px] text-[#7a8894]">Elena Morales · Santa Ana commercial team</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close messages"
+            className="rounded-full p-2 text-[#5b6770] transition-colors hover:bg-[#eef2f5] hover:text-[#12242f]"
+          >
+            <CloseIcon className="h-5 w-5" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+          {messages.map((m) => (
+            <div key={m.id} className={`flex ${m.from === "you" ? "justify-end" : "justify-start"}`}>
+              <div
+                className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                  m.from === "you"
+                    ? "rounded-br-md bg-[#007db6] text-white"
+                    : "rounded-bl-md bg-[#f0f3f6] text-[#12242f]"
+                }`}
+              >
+                <p className={`text-[10.5px] font-bold ${m.from === "you" ? "text-white/75" : "text-[#7a8894]"}`}>
+                  {m.author} · {m.time}
+                </p>
+                <p className="mt-1 text-[13px] leading-relaxed">{m.body}</p>
+              </div>
+            </div>
+          ))}
+          {sentFlash && (
+            <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#1e7b45]">
+              <CheckCircleIcon className="h-3.5 w-3.5" /> Message added to conversation
+            </p>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <form
+          className="border-t border-[#eef1f4] p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+        >
+          <div className="flex items-end gap-2">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              rows={2}
+              placeholder="Write a secure message…"
+              className="max-h-32 min-h-[46px] flex-1 resize-none rounded-xl border border-[#d5dde3] bg-[#f7f9fa] px-3.5 py-2.5 text-[13px] text-[#12242f] outline-none transition-colors placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:bg-white focus:ring-2 focus:ring-[#007db6]/15"
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim()}
+              aria-label="Send demo message"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#007db6] text-white transition-all hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <SendIcon className="h-4.5 w-4.5" />
+            </button>
+          </div>
+          <p className="mt-2 text-center text-[10px] text-[#8fa0aa]">Enter to send · Shift+Enter for a new line</p>
+        </form>
+      </aside>
+    </div>
+  );
+}

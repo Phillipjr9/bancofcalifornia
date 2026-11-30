@@ -1,0 +1,907 @@
+import { useEffect, useState } from "react";
+import { formatCurrency, type AccountRecord, type TransactionItem } from "../../../data/dashboardData";
+import type { ActionModalKind, TransferPayload } from "../TransferModal";
+import { navigate, type AccountId, type DashboardSection } from "../../../lib/router";
+import { ArrowLeftIcon, ArrowRight, CardIcon, ChatIcon, CloseIcon } from "../../icons";
+import {
+  BellRingIcon,
+  FileTextIcon,
+  LogOutIcon,
+  SettingsGearIcon,
+  TransferIcon,
+} from "../DashboardIcons";
+import {
+  DepositScreen,
+  PaymentScreen,
+  MobileTransferScreen,
+  AlertsScreen,
+  DeliveryScreen,
+} from "./MobileFlows";
+import { CorpCardApp } from "./MobileCorporateCard";
+import { BancCard } from "../BancCard";
+
+type MobileScreen =
+  | "home"
+  | "account"
+  | "transfer"
+  | "deposit"
+  | "payment"
+  | "alerts"
+  | "delivery"
+  | "corp";
+
+const MOBILE_DISPLAY_NAMES: Record<AccountId, string> = {
+  "business-savings": "HIGH YIELD MONEY MARKET-",
+  checking: "VALUE PERSONAL CHECKING-",
+  cd: "13M PROMO PERSONAL CD -",
+  savings: "CERTIFICATE OF DEPOSIT-",
+  "business-checking": "BUSINESS ADVANTAGE CHECKING-",
+  "business-card": "BANCEDGE COMMERCIAL CARD-",
+  "business-credit": "COMMERCIAL LINE OF CREDIT-",
+  mortgage: "30YR FIXED HOME MORTGAGE-",
+  "commercial-loan": "COMMERCIAL REAL ESTATE LOAN-",
+};
+
+export function MobileApp({
+  section,
+  accounts,
+  transactions,
+  onOpenModal,
+  onOpenMessages,
+  onExecuteTransfer,
+  onSignOut,
+  embeddedInFrame = false,
+}: {
+  section?: DashboardSection;
+  accounts: AccountRecord[];
+  transactions: TransactionItem[];
+  onOpenModal: (m: ActionModalKind) => void;
+  onOpenMessages: () => void;
+  onExecuteTransfer: (p: TransferPayload) => void;
+  onSignOut: () => void;
+  embeddedInFrame?: boolean;
+}) {
+  const [screen, setScreen] = useState<MobileScreen>(
+    section === "business-card" ? "corp" : "home",
+  );
+  const [selectedId, setSelectedId] = useState<AccountId>("checking");
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  // Sync with route changes when user clicks a specific account link
+  useEffect(() => {
+    if (!section) return;
+    if (section === "overview") {
+      setScreen("home");
+    } else if (section === "business-card") {
+      setScreen("corp");
+    } else if (section === "payments") {
+      setScreen("payment");
+    } else if (section === "settings") {
+      setScreen("alerts");
+    } else {
+      setSelectedId(section);
+      setScreen("account");
+    }
+  }, [section]);
+
+  // Order accounts so the top 4 match Screenshot 1's sequence while preserving all 9 accounts
+  const orderedAccounts: AccountRecord[] = [
+    accounts.find((a) => a.id === "business-savings")!,
+    accounts.find((a) => a.id === "checking")!,
+    accounts.find((a) => a.id === "cd")!,
+    accounts.find((a) => a.id === "savings")!,
+    accounts.find((a) => a.id === "business-checking")!,
+    accounts.find((a) => a.id === "business-card")!,
+    accounts.find((a) => a.id === "business-credit")!,
+    accounts.find((a) => a.id === "mortgage")!,
+    accounts.find((a) => a.id === "commercial-loan")!,
+  ].filter(Boolean);
+
+  const selected = orderedAccounts.find((a) => a.id === selectedId) ?? orderedAccounts[0];
+
+  const openAccount = (id: AccountId) => {
+    if (id === "business-card") {
+      setScreen("corp");
+      return;
+    }
+    setSelectedId(id);
+    setScreen("account");
+  };
+
+  const goToUserDashboard = () => {
+    setScreen("home");
+    if (window.location.hash && window.location.hash !== "#/dashboard") {
+      navigate("#/dashboard");
+    }
+  };
+
+  const cycleAccount = (dir: 1 | -1) => {
+    const idx = orderedAccounts.findIndex((a) => a.id === selectedId);
+    const next = orderedAccounts[(idx + dir + orderedAccounts.length) % orderedAccounts.length];
+    setSelectedId(next.id);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-white">
+      {screen === "corp" ? (
+        <CorpCardApp
+          onGoHome={goToUserDashboard}
+          accounts={orderedAccounts}
+          transactions={transactions}
+          onOpenModal={onOpenModal}
+          onOpenClassicBanking={(targetScreen, acctId) => {
+            if (acctId) setSelectedId(acctId);
+            if (targetScreen === "home") {
+              goToUserDashboard();
+            } else {
+              setScreen(targetScreen);
+            }
+          }}
+          defaultTab="transactions"
+          embeddedInFrame={embeddedInFrame}
+        />
+      ) : (
+        <>
+          {screen === "home" && (
+            <>
+              <MobileHeader onSignOut={onSignOut} onOpenCorp={() => setScreen("corp")} />
+              <FdicStrip />
+            </>
+          )}
+          <main className="flex-1 pb-24">
+            {screen === "home" && (
+              <HomeScreen
+                accounts={orderedAccounts}
+                onOpenAccount={openAccount}
+                onOpenCorp={() => setScreen("corp")}
+                onOpenAlerts={() => setScreen("alerts")}
+                onOpenDelivery={() => setScreen("delivery")}
+              />
+            )}
+            {screen === "account" && (
+              <AccountScreen
+                account={selected}
+                transactions={transactions.filter((t) => t.accountId === selected.id)}
+                onBack={() => setScreen("home")}
+                onCycle={cycleAccount}
+                onOpenModal={onOpenModal}
+              />
+            )}
+            {screen === "transfer" && (
+              <MobileTransferScreen
+                accounts={orderedAccounts}
+                onExecuteTransfer={onExecuteTransfer}
+                onClose={() => setScreen("home")}
+              />
+            )}
+            {screen === "deposit" && (
+              <DepositScreen
+                accounts={orderedAccounts}
+                onExecuteTransfer={onExecuteTransfer}
+                onClose={() => setScreen("home")}
+              />
+            )}
+            {screen === "payment" && (
+              <PaymentScreen
+                accounts={orderedAccounts}
+                onExecuteTransfer={onExecuteTransfer}
+                onClose={() => setScreen("home")}
+              />
+            )}
+            {screen === "alerts" && (
+              <AlertsScreen accounts={orderedAccounts} onClose={() => setScreen("home")} />
+            )}
+            {screen === "delivery" && (
+              <DeliveryScreen accounts={orderedAccounts} onClose={() => setScreen("home")} />
+            )}
+          </main>
+          <MobileTabBar
+            screen={screen}
+            embeddedInFrame={embeddedInFrame}
+            onAccounts={() => setScreen("home")}
+            onTransfers={() => setScreen("transfer")}
+            onBillPay={() => setScreen("payment")}
+            onDeposit={() => setScreen("deposit")}
+            onMore={() => setMoreOpen(true)}
+          />
+        </>
+      )}
+
+      {moreOpen && (
+        <MoreSheet
+          onClose={() => setMoreOpen(false)}
+          onAlerts={() => {
+            setMoreOpen(false);
+            setScreen("alerts");
+          }}
+          onDelivery={() => {
+            setMoreOpen(false);
+            setScreen("delivery");
+          }}
+          onCorp={() => {
+            setMoreOpen(false);
+            setScreen("corp");
+          }}
+          onMessages={() => {
+            setMoreOpen(false);
+            onOpenMessages();
+          }}
+          onSignOut={onSignOut}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Header + FDIC strip (Matches Screenshot 1 & Screenshot 3)           */
+/* ------------------------------------------------------------------ */
+
+export function MobileBrandLockup() {
+  return (
+    <div className="flex items-center gap-2.5">
+      <img
+        src="/real/BOC-Gold-Rings.svg"
+        alt=""
+        className="h-7 w-7 shrink-0 object-contain"
+      />
+      <span className="font-display text-[13.5px] font-bold uppercase tracking-[0.06em] text-white">
+        BANC OF CALIFORNIA
+      </span>
+    </div>
+  );
+}
+
+function MobileHeader({
+  onSignOut,
+  onOpenCorp,
+}: {
+  onSignOut: () => void;
+  onOpenCorp: () => void;
+}) {
+  return (
+    <header className="flex h-14 items-center justify-between bg-[#083b56] px-3.5">
+      <button
+        type="button"
+        onClick={onSignOut}
+        aria-label="Sign out"
+        className="flex h-10 w-10 items-center justify-center text-white transition-colors hover:text-[#7ed3f2]"
+      >
+        {/* Exact sign-out bracket-arrow icon from Screenshot 1 */}
+        <svg
+          viewBox="0 0 24 24"
+          className="h-6 w-6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <path d="M11 4H5v16h6" />
+          <path d="M20 12H9" />
+          <path d="m13 8-4 4 4 4" />
+        </svg>
+      </button>
+
+      <MobileBrandLockup />
+
+      <button
+        type="button"
+        onClick={onOpenCorp}
+        aria-label="Open card management"
+        className="flex h-10 w-10 items-center justify-center text-white transition-colors hover:text-[#7ed3f2]"
+      >
+        <CardIcon className="h-6 w-6" />
+      </button>
+    </header>
+  );
+}
+
+export function FdicStrip() {
+  return (
+    <div className="flex items-center gap-2.5 border-b border-[#e2e6ea] bg-white px-4 py-2.5">
+      <img
+        src="/real/US-FDIC-Logo-Navy.svg"
+        alt="FDIC"
+        className="h-4 w-auto shrink-0 object-contain"
+      />
+      <span className="truncate text-[11.5px] italic text-[#12242f]">
+        FDIC-Insured - Backed by the full faith and credit of the U.S. Government
+      </span>
+    </div>
+  );
+}
+
+export function SubHeader({
+  title,
+  onBack,
+  right,
+}: {
+  title: string;
+  onBack: () => void;
+  right?: React.ReactNode;
+}) {
+  return (
+    <header className="flex h-14 items-center justify-between bg-[#083b56] px-3">
+      <button
+        type="button"
+        onClick={onBack}
+        aria-label="Go back"
+        className="flex h-10 w-10 items-center justify-center text-white transition-colors hover:text-[#7ed3f2]"
+      >
+        <ArrowLeftIcon className="h-6 w-6" />
+      </button>
+      <h1 className="font-display text-[17px] font-bold text-white">{title}</h1>
+      <div className="flex h-10 min-w-10 items-center justify-end">{right}</div>
+    </header>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Home screen (Matches Screenshot 1)                                  */
+/* ------------------------------------------------------------------ */
+
+function HomeScreen({
+  accounts,
+  onOpenAccount,
+  onOpenCorp,
+  onOpenAlerts,
+  onOpenDelivery,
+}: {
+  accounts: AccountRecord[];
+  onOpenAccount: (id: AccountId) => void;
+  onOpenCorp: () => void;
+  onOpenAlerts: () => void;
+  onOpenDelivery: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? accounts : accounts.slice(0, 5);
+
+  return (
+    <div className="boc-pop">
+      <div className="h-2 bg-[#f0f2f4]" aria-hidden />
+
+      <div className="px-4 pt-3.5">
+        <h1 className="text-[21px] font-bold text-[#12242f]">Welcome, Marina</h1>
+        <p className="mt-0.5 text-[13.5px] text-[#5b6770]">
+          Last Login: 01/06/2026 03:37:51 PM CST
+        </p>
+      </div>
+
+      {/* TOGETHER WE WIN® Banner (Matches Screenshot 1) */}
+      <div className="mx-4 mb-4 mt-3.5 flex items-center justify-center rounded-md bg-[#081d30] px-4 py-11 shadow-xs">
+        <p className="text-center font-display text-[25px] leading-none tracking-[0.03em]">
+          <span className="font-light text-[#1d8bc6]">TOGETHER</span>{" "}
+          <span className="font-extrabold text-white">WE WIN</span>
+          <sup className="ml-0.5 text-[10px] font-bold text-white/85">®</sup>
+        </p>
+      </div>
+
+      <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
+
+      {/* Accounts list */}
+      <div className="pt-4">
+        <div className="flex items-center justify-between px-4 pb-2">
+          <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+            ACCOUNTS
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowAll(!showAll)}
+            className="text-[15px] font-medium text-[#005a8c]"
+          >
+            {showAll ? "Show Less" : "View All"}
+          </button>
+        </div>
+
+        <ul className="divide-y divide-[#e4e7eb]">
+          {/* Dedicated Corporate Card 6954 Row at the top of ACCOUNTS for 1-tap access */}
+          <li>
+            <button
+              type="button"
+              onClick={onOpenCorp}
+              className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
+                <span
+                  className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
+                  }}
+                >
+                  <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
+                  <span className="flex items-center self-end">
+                    <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
+                    <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+                  </span>
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[15px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                    CORPORATE CARD - 6954
+                  </span>
+                  <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
+                    Virtual Cards, Budgets &amp; Transactions →
+                  </span>
+                </span>
+              </span>
+              <span className="shrink-0 text-right">
+                <span className="block text-[17.5px] font-medium tabular-nums text-[#12242f]">
+                  {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
+                </span>
+                <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
+              </span>
+            </button>
+          </li>
+
+          {visible.map((acc) => {
+            const isLoan = acc.kind === "loan";
+            const value = isLoan || acc.id === "business-card" ? acc.balance : acc.available;
+            const displayName = MOBILE_DISPLAY_NAMES[acc.id] ?? `${acc.name.toUpperCase()}-`;
+            const balanceSub =
+              acc.id === "cd" || acc.id === "savings" || isLoan || acc.id === "business-card"
+                ? "Current Balance"
+                : "Available Balance";
+            return (
+              <li key={acc.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenAccount(acc.id)}
+                  className="flex w-full items-start justify-between gap-3 px-4 py-5 text-left transition-colors active:bg-[#f4f6f8]"
+                >
+                  <span className="min-w-0 flex-1 pr-2">
+                    <span className="block text-[15.5px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                      {displayName}
+                    </span>
+                  </span>
+                  <span className="shrink-0 pt-2 text-right">
+                    <span className="block text-[17.5px] font-medium tabular-nums text-[#12242f]">
+                      {formatCurrency(value)}
+                    </span>
+                    <span className="mt-0.5 block text-[13px] text-[#5b6770]">{balanceSub}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
+
+      {/* Quick Shortcuts to the other Mobile Screenshots (Corporate Card, Alerts, Delivery Preferences) */}
+      <div className="space-y-2.5 px-4 py-4">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-[#5b6770]">
+          Mobile Banking Features
+        </p>
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={onOpenCorp}
+            className="rounded-lg border border-[#dce3e8] bg-[#f8fafb] px-3 py-2.5 text-left"
+          >
+            <span className="block text-[12px] font-bold text-[#12242f]">Corporate Card</span>
+            <span className="block text-[10.5px] text-[#007db6]">Virtual cards →</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAlerts}
+            className="rounded-lg border border-[#dce3e8] bg-[#f8fafb] px-3 py-2.5 text-left"
+          >
+            <span className="block text-[12px] font-bold text-[#12242f]">Alerts</span>
+            <span className="block text-[10.5px] text-[#007db6]">Manage rules →</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenDelivery}
+            className="rounded-lg border border-[#dce3e8] bg-[#f8fafb] px-3 py-2.5 text-left"
+          >
+            <span className="block text-[12px] font-bold text-[#12242f]">eStatements</span>
+            <span className="block text-[10.5px] text-[#007db6]">Delivery prefs →</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Account detail screen (Matches Screenshot 2)                        */
+/* ------------------------------------------------------------------ */
+
+function AccountScreen({
+  account,
+  transactions,
+  onBack,
+  onCycle,
+  onOpenModal,
+}: {
+  account: AccountRecord;
+  transactions: TransactionItem[];
+  onBack: () => void;
+  onCycle: (dir: 1 | -1) => void;
+  onOpenModal: (m: ActionModalKind) => void;
+}) {
+  const [showNumbers, setShowNumbers] = useState(false);
+  const [showAllTx, setShowAllTx] = useState(false);
+  const [showCardArt, setShowCardArt] = useState(false);
+
+  const isLoan = account.kind === "loan";
+  const heroValue = isLoan || account.id === "business-card" ? account.balance : account.available;
+  const heroLabel = account.kind === "deposit" ? "Available Balance" : "Current Balance";
+  const displayName = MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
+  const lastFive = showAllTx ? transactions : transactions.slice(0, 5);
+
+  return (
+    <div className="boc-pop">
+      <SubHeader title="Account" onBack={onBack} />
+
+      {/* Balance hero (Matches Screenshot 2) */}
+      <div
+        className="relative px-4 pb-6 pt-4 text-center text-white"
+        style={{
+          background: "linear-gradient(180deg, #164b66 0%, #195876 100%)",
+        }}
+      >
+        <div className="mx-auto flex max-w-[82%] items-center justify-center gap-1">
+          <p className="truncate text-[13.5px] font-normal uppercase tracking-[0.03em] text-white/95">
+            {displayName} *{account.mask.slice(-4)}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onCycle(-1)}
+          aria-label="Previous account"
+          className="absolute left-3 top-1/2 -translate-y-1/2 p-2 text-white transition-opacity hover:opacity-80"
+        >
+          <span className="block font-display text-[28px] font-bold leading-none">«</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onCycle(1)}
+          aria-label="Next account"
+          className="absolute right-3 top-1/2 -translate-y-1/2 p-2 text-white transition-opacity hover:opacity-80"
+        >
+          <span className="block font-display text-[28px] font-bold leading-none">»</span>
+        </button>
+
+        <p className="mt-3 font-sans text-[42px] font-normal leading-none tabular-nums text-white">
+          {formatCurrency(heroValue)}
+        </p>
+        <p className="mt-3 text-[13.5px] text-white/90">{heroLabel}</p>
+      </div>
+
+      <p className="border-b border-[#d8dde2] bg-[#f0f2f4] px-4 py-2.5 text-[13px] text-[#5b6770]">
+        Note: Available balance includes memo posted activity.
+      </p>
+
+      {/* LAST 5 TRANSACTIONS (Matches Screenshot 2 + expands with View All) */}
+      <div className="pt-4">
+        <div className="flex items-center justify-between px-4">
+          <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+            {showAllTx ? `ALL TRANSACTIONS (${transactions.length})` : "LAST 5 TRANSACTIONS"}
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowAllTx(!showAllTx)}
+            className="text-[15px] font-medium text-[#005a8c]"
+          >
+            {showAllTx ? "Show Last 5" : "View All"}
+          </button>
+        </div>
+
+        {lastFive.length === 0 ? (
+          <p className="px-4 py-9 text-center text-[15.5px] font-bold text-[#12242f]">
+            You have no transactions
+          </p>
+        ) : (
+          <ul className="mt-2 divide-y divide-[#eef1f4]">
+            {lastFive.map((tx) => (
+              <li key={tx.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px] font-semibold text-[#12242f]">
+                    {tx.merchant}
+                  </span>
+                  <span className="block text-[11.5px] text-[#8a97a1]">
+                    {tx.date} · {tx.method}
+                    {tx.status === "Pending" ? " · Pending" : ""}
+                  </span>
+                </span>
+                <span
+                  className={`shrink-0 text-[14px] font-bold tabular-nums ${
+                    tx.amount >= 0 ? "text-[#1e7b45]" : "text-[#12242f]"
+                  }`}
+                >
+                  {formatCurrency(tx.amount, true)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
+
+      {/* ACCOUNT & ROUTING NUMBERS (Matches Screenshot 2 + masked *digits) */}
+      <div className="px-4 py-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+            ACCOUNT & ROUTING NUMBERS
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowNumbers(!showNumbers)}
+            className="text-[15px] font-medium text-[#005a8c]"
+          >
+            {showNumbers ? "Hide" : "Show"}
+          </button>
+        </div>
+
+        <dl className="mt-5 space-y-4">
+          <div className="grid grid-cols-2 items-center">
+            <dt className="text-[15px] text-[#5b6770]">Account Number</dt>
+            <dd className="font-sans text-[15px] font-bold text-[#12242f]">
+              {showNumbers ? account.fullAccountNumber : `*${account.mask.slice(-4)}`}
+            </dd>
+          </div>
+          <div className="grid grid-cols-2 items-center">
+            <dt className="text-[15px] text-[#5b6770]">Routing Number</dt>
+            <dd className="font-sans text-[15px] font-bold text-[#12242f]">
+              {showNumbers ? account.routingNumber : "*8200"}
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
+
+      {/* ACCOUNT SUMMARY (Matches Screenshot 2) */}
+      <div className="px-4 py-4">
+        <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+          ACCOUNT SUMMARY
+        </h2>
+        <dl className="mt-5 space-y-3.5">
+          {[
+            ["Current Balance", formatCurrency(account.balance)],
+            ["Available Balance", formatCurrency(account.available)],
+            ["Last Statement Date", "01/11/2026"],
+            ["Last Statement Balance", formatCurrency(account.balance)],
+            ["Last Statement APY Earned", account.apy ? `${account.apy}%` : "0%"],
+          ].map(([k, v]) => (
+            <div key={k} className="grid grid-cols-2 items-center">
+              <dt className="text-[15px] text-[#5b6770]">{k}</dt>
+              <dd className="text-[15px] font-bold tabular-nums text-[#12242f]">{v}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {/* Optional Debit Card Preview & Quick Actions */}
+        <div className="mt-6 flex flex-wrap gap-2 border-t border-[#eef1f4] pt-4">
+          <button
+            type="button"
+            onClick={() => setShowCardArt(!showCardArt)}
+            className="rounded-md border border-[#cdd7de] px-3 py-2 text-xs font-bold text-[#005a8c]"
+          >
+            {showCardArt ? "Hide Debit Card" : "View Debit Card"}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenModal({
+                kind: "transfer",
+                defaultFrom: account.kind === "deposit" ? account.id : "checking",
+                defaultTo: "checking",
+              })
+            }
+            className="rounded-md bg-[#007db6] px-3.5 py-2 text-xs font-bold text-white"
+          >
+            Transfer Funds
+          </button>
+        </div>
+
+        {showCardArt && (
+          <div className="mt-4">
+            <BancCard holder="Marina Solano" last4="4821" expiry="08/29" variant="debit" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Bottom tab bar (Matches Screenshot 1, 2, 4)                         */
+/* ------------------------------------------------------------------ */
+
+function MobileTabBar({
+  screen,
+  embeddedInFrame = false,
+  onAccounts,
+  onTransfers,
+  onBillPay,
+  onDeposit,
+  onMore,
+}: {
+  screen: MobileScreen;
+  embeddedInFrame?: boolean;
+  onAccounts: () => void;
+  onTransfers: () => void;
+  onBillPay: () => void;
+  onDeposit: () => void;
+  onMore: () => void;
+}) {
+  const items = [
+    {
+      id: "accounts",
+      label: "Accounts",
+      icon: AccountsTabIcon,
+      active: screen === "home" || screen === "account",
+      onClick: onAccounts,
+    },
+    {
+      id: "transfers",
+      label: "Transfers",
+      icon: TransferIcon,
+      active: screen === "transfer",
+      onClick: onTransfers,
+    },
+    {
+      id: "billpay",
+      label: "Bill Pay",
+      icon: BillPayTabIcon,
+      active: screen === "payment",
+      onClick: onBillPay,
+    },
+    {
+      id: "deposit",
+      label: "Deposit",
+      icon: DepositTabIcon,
+      active: screen === "deposit",
+      onClick: onDeposit,
+    },
+    {
+      id: "more",
+      label: "More",
+      icon: DotsIcon,
+      active: screen === "alerts" || screen === "delivery",
+      onClick: onMore,
+    },
+  ];
+
+  return (
+    <nav
+      className={`${
+        embeddedInFrame ? "sticky bottom-0" : "fixed inset-x-0 bottom-0"
+      } z-40 border-t border-[#d8dde2] bg-white`}
+      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      aria-label="Primary"
+    >
+      <ul className="mx-auto grid max-w-md grid-cols-5">
+        {items.map((it) => (
+          <li key={it.id}>
+            <button
+              type="button"
+              onClick={it.onClick}
+              aria-current={it.active ? "page" : undefined}
+              className={`flex w-full flex-col items-center gap-1 py-2 text-[11px] font-medium transition-colors ${
+                it.active ? "text-[#0069a6]" : "text-[#5b6770]"
+              }`}
+            >
+              <it.icon className="h-6 w-6" />
+              {it.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/* Exact bottom-bar icons matching Screenshots 1, 2, 4 */
+function AccountsTabIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="3" y="6" width="15" height="10" rx="1.5" />
+      <circle cx="10.5" cy="11" r="2" fill="currentColor" />
+      <path d="M6 19h15V9" />
+    </svg>
+  );
+}
+
+function BillPayTabIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M7 3h11v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2h11" />
+      <path d="M7 3l2 1.5L11 3l2 1.5L15 3l2 1.5" />
+      <path d="M10 8h5M10 12h5" />
+    </svg>
+  );
+}
+
+function DepositTabIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 4v11m0 0-4-4m4 4 4-4" />
+      <path d="M4 15v4h16v-4" />
+    </svg>
+  );
+}
+
+function DotsIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      <circle cx="5" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="19" cy="12" r="2" />
+    </svg>
+  );
+}
+
+function MoreSheet({
+  onClose,
+  onAlerts,
+  onDelivery,
+  onCorp,
+  onMessages,
+  onSignOut,
+}: {
+  onClose: () => void;
+  onAlerts: () => void;
+  onDelivery: () => void;
+  onCorp: () => void;
+  onMessages: () => void;
+  onSignOut: () => void;
+}) {
+  const rows = [
+    { label: "Alerts (Account & Service)", icon: BellRingIcon, onClick: onAlerts },
+    { label: "Delivery Preferences (eStatements)", icon: FileTextIcon, onClick: onDelivery },
+    { label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp },
+    { label: "Messages", icon: ChatIcon, onClick: onMessages },
+    { label: "Settings & Security", icon: SettingsGearIcon, onClick: onAlerts },
+  ];
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-[#0c1c26]/45" onClick={onClose}>
+      <div
+        className="boc-pop w-full rounded-t-2xl bg-white p-4 pb-8"
+        onClick={(e) => e.stopPropagation()}
+        style={{ paddingBottom: "calc(2rem + env(safe-area-inset-bottom))" }}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#d5dde3]" aria-hidden />
+        <ul className="divide-y divide-[#f0f3f6]">
+          {rows.map((r) => (
+            <li key={r.label}>
+              <button
+                type="button"
+                onClick={r.onClick}
+                className="flex w-full items-center gap-3 px-2 py-3.5 text-left text-[14.5px] font-semibold text-[#12242f] active:bg-[#f4f6f8]"
+              >
+                <r.icon className="h-5 w-5 text-[#007db6]" />
+                {r.label}
+                <ArrowRight className="ml-auto h-4 w-4 text-[#c3cdd4]" />
+              </button>
+            </li>
+          ))}
+          <li>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="flex w-full items-center gap-3 px-2 py-3.5 text-left text-[14.5px] font-semibold text-[#b3261e] active:bg-[#fdecec]"
+            >
+              <LogOutIcon className="h-5 w-5" />
+              Sign Out
+            </button>
+          </li>
+        </ul>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#cdd7de] py-3 text-[13px] font-bold text-[#51606c]"
+        >
+          <CloseIcon className="h-4 w-4" /> Close
+        </button>
+      </div>
+    </div>
+  );
+}

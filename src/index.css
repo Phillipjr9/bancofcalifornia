@@ -1,0 +1,612 @@
+@import "tailwindcss";
+
+@theme {
+  --color-banc-blue: #007db6;
+  --color-banc-cyan: #30bced;
+  --color-banc-navy: #011a29;
+  --color-banc-dark: #001b2c;
+  --color-banc-slate: #516f82;
+  --color-banc-gray: #e9ebed;
+  --color-banc-text: #5b6770;
+
+  --font-display: "Montserrat", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Montserrat", "Helvetica Neue", Arial, sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #ffffff;
+  color: #011a29;
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Authentic Banc of California Typography */
+.h1-110px-black {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  line-height: 0.88;
+}
+
+.h2-homepage-custom {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 2.15rem;
+  line-height: 2.375rem;
+  text-wrap: balance;
+}
+
+.h2-48px-extrabold {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: normal;
+  text-transform: uppercase;
+  font-size: 3rem;
+  line-height: 3.375rem;
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 768px) {
+  .h1-110px-black {
+    font-size: 3.5rem;
+    line-height: 0.92;
+  }
+  .h2-homepage-custom {
+    font-size: 1.5rem;
+    line-height: 1.75rem;
+  }
+  .h2-48px-extrabold {
+    font-size: 2.15rem;
+    line-height: 2.45rem;
+  }
+}
+
+/* The exact glowing light-blue underline under STRENGTH */
+.custom-light-blue-underline {
+  display: inline-block;
+  position: relative;
+}
+
+.custom-light-blue-underline .blue-underline:after {
+  content: "";
+  display: block;
+  height: 0.85rem;
+  background: linear-gradient(90deg, rgba(48, 188, 237, 0) 0%, rgba(48, 188, 237, 1) 100%);
+  margin-top: -0.1em;
+  margin-left: -0.75em;
+  border-radius: 2px;
+}
+
+/* Card hover effect matching .foundation-acf-menu */
+.boc-card {
+  position: relative;
+  height: 560px;
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+  transition: all 0.4s ease;
+}
+
+.boc-card-gradient {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 260px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.8) 50%, rgba(0, 0, 0, 0.4) 75%, rgba(0, 0, 0, 0) 100%);
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+.boc-card-wrapper {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
+  width: 100%;
+  padding: 0 35px 45px 40px;
+  color: #ffffff;
+  z-index: 2;
+  background: rgba(91, 103, 112, 0);
+  transition: background 0.4s ease;
+}
+
+.boc-card:hover .boc-card-wrapper {
+  background: rgba(81, 111, 130, 0.92);
+}
+
+.boc-card:hover .boc-card-copy {
+  display: block;
+  animation: slidein 0.4s ease forwards;
+}
+
+@keyframes slidein {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Callout pill button hover */
+.boc-pill-btn {
+  display: inline-block;
+  padding: 13px 32px;
+  font-weight: 700;
+  border-radius: 9999px;
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  transition: all 0.3s ease-in-out;
+  text-transform: uppercase;
+  font-size: 0.85rem;
+  letter-spacing: 0.05em;
+}
+
+.boc-pill-btn:hover {
+  background-color: #ffffff;
+  color: #516f82;
+}
+
+/* Helper interactive button */
+.carousel-html-hover-btn {
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.carousel-html-hover-btn:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 36px -10px rgba(0, 38, 61, 0.18);
+  border-color: #007db6;
+}
+
+/* ============================================================================
+   Banno-style retail online banking chrome (Banc of California theme)
+   ========================================================================== */
+.banking-app {
+  background: #eef1f4;
+}
+.banking-app ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.banking-app ::-webkit-scrollbar-track {
+  background: #e7ebef;
+}
+.banking-app ::-webkit-scrollbar-thumb {
+  background: #b9c6cf;
+  border-radius: 8px;
+  border: 2px solid #e7ebef;
+}
+.banking-app ::-webkit-scrollbar-thumb:hover {
+  background: #007db6;
+}
+.banking-app * {
+  scrollbar-width: thin;
+  scrollbar-color: #b9c6cf #e7ebef;
+}
+
+@keyframes boc-pop-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.boc-pop { animation: boc-pop-in 0.28s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes boc-slide-left {
+  from { transform: translateX(28px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.boc-drawer { animation: boc-slide-left 0.3s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .boc-pop, .boc-drawer { animation: none; }
+}
+
+/* ========================================================================
+   ANIMATION LAYER — page/screen transitions, sheets, success states,
+   press feedback, chart growth, and staggered entrances.
+   ======================================================================== */
+
+@keyframes anim-page-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.anim-page { animation: anim-page-in 0.38s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-section-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.anim-section { animation: anim-section-in 0.32s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-screen-in {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.anim-screen { animation: anim-screen-in 0.3s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.anim-fade { animation: anim-fade-in 0.25s ease both; }
+
+@keyframes anim-sheet-up {
+  from { opacity: 0; transform: translateY(48px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.anim-sheet { animation: anim-sheet-up 0.34s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-modal-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.anim-modal { animation: anim-modal-in 0.3s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-slide-stage {
+  from { opacity: 0; transform: translateX(26px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.anim-stage { animation: anim-slide-stage 0.32s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-success-pop {
+  0% { opacity: 0; transform: scale(0.4); }
+  60% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.anim-success { animation: anim-success-pop 0.5s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-check-draw {
+  from { stroke-dashoffset: 26; }
+  to { stroke-dashoffset: 0; }
+}
+.anim-check-path {
+  stroke-dasharray: 26;
+  animation: anim-check-draw 0.45s cubic-bezier(0.65, 0, 0.45, 1) both;
+  animation-delay: 0.18s;
+}
+
+@keyframes anim-toast-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.anim-toast { animation: anim-toast-in 0.32s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-grow-y {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+.anim-grow { transform-origin: bottom; animation: anim-grow-y 0.7s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-fade-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.anim-fade-up { animation: anim-fade-up 0.55s cubic-bezier(0.22, 0.61, 0.21, 1) both; }
+
+@keyframes anim-pulse-dot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(226, 113, 29, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(226, 113, 29, 0); }
+}
+.anim-pulse-dot { animation: anim-pulse-dot 1.8s ease-in-out infinite; }
+
+@keyframes anim-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.anim-shimmer {
+  background: linear-gradient(100deg, #eef2f5 40%, #f8fbfd 50%, #eef2f5 60%);
+  background-size: 200% 100%;
+  animation: anim-shimmer 1.4s linear infinite;
+}
+
+/* Press feedback for primary call-to-action buttons */
+.press {
+  transition:
+    transform 0.12s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease,
+    opacity 0.2s ease;
+}
+.press:not(:disabled):active { transform: scale(0.97); }
+
+/* Lift on hover for interactive cards */
+.lift {
+  transition: transform 0.25s cubic-bezier(0.22, 0.61, 0.21, 1), box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.lift:hover { transform: translateY(-3px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-page, .anim-section, .anim-screen, .anim-fade, .anim-sheet,
+  .anim-modal, .anim-stage, .anim-success, .anim-toast, .anim-grow,
+  .anim-fade-up, .anim-shimmer {
+    animation: none !important;
+  }
+  .anim-check-path { animation: none !important; stroke-dashoffset: 0; }
+  .anim-pulse-dot { animation: none !important; }
+  .press:not(:disabled):active { transform: none; }
+  .lift:hover { transform: none; }
+}
+
+/* ========================================================================
+   RICH INTERACTIVE MOTION — scroll reveals, hero kinetic typography,
+   transaction processing & checkmark draw, card gleam, bar fills
+   ======================================================================== */
+
+/* Scroll reveal (used by src/lib/motion.tsx <Reveal>) */
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 0.61, 0.21, 1),
+    transform 0.75s cubic-bezier(0.22, 0.61, 0.21, 1);
+  will-change: opacity, transform;
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Hero masked line-up typography */
+.mask-line {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-bottom: 0.06em;
+}
+.mask-line > span {
+  display: inline-block;
+  transform: translateY(115%);
+  animation: anim-line-up 0.85s cubic-bezier(0.22, 0.61, 0.21, 1) forwards;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes anim-line-up {
+  to { transform: translateY(0); }
+}
+
+/* Sweep-in animation for STRENGTH cyan underline */
+@keyframes anim-underline-sweep {
+  from { transform: scaleX(0); opacity: 0.2; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+.custom-light-blue-underline .blue-underline:after {
+  transform-origin: left center;
+  animation: anim-underline-sweep 0.85s cubic-bezier(0.22, 0.61, 0.21, 1) 0.5s both;
+}
+
+/* Horizontal progress bar fill from 0% to target width */
+@keyframes anim-fill-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.anim-bar-x {
+  transform-origin: left center;
+  animation: anim-fill-x 0.85s cubic-bezier(0.22, 0.61, 0.21, 1) both;
+}
+
+/* Metallic specular gleam sweep across BancCard */
+@keyframes anim-card-gleam {
+  0% { transform: translateX(-140%) skewX(-22deg); }
+  100% { transform: translateX(260%) skewX(-22deg); }
+}
+.card-gleam-host {
+  position: relative;
+  transition: transform 0.35s cubic-bezier(0.22, 0.61, 0.21, 1), box-shadow 0.35s ease;
+}
+.card-gleam-host:hover {
+  transform: translateY(-4px) scale(1.015);
+}
+.card-gleam-shine {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-140%) skewX(-22deg);
+  pointer-events: none;
+}
+.card-gleam-host:hover .card-gleam-shine {
+  animation: anim-card-gleam 0.9s cubic-bezier(0.22, 0.61, 0.21, 1);
+}
+
+/* Transaction processing spinner + animated transfer dots */
+@keyframes anim-spin {
+  to { transform: rotate(360deg); }
+}
+.anim-spin-smooth {
+  animation: anim-spin 0.9s linear infinite;
+}
+
+@keyframes anim-flow-dot {
+  0%, 100% { opacity: 0.25; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1.25); }
+}
+.anim-flow-dot {
+  animation: anim-flow-dot 0.9s ease-in-out infinite;
+}
+
+/* Celebratory expanding ripple ring behind animated SVG checkmark */
+@keyframes anim-ring-expand {
+  0% { transform: scale(0.75); opacity: 0.85; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+.anim-ring-ripple {
+  animation: anim-ring-expand 1.1s cubic-bezier(0.22, 0.61, 0.21, 1) 0.15s both;
+}
+
+/* Staggered list row slide-in */
+@keyframes anim-row-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.anim-row {
+  animation: anim-row-in 0.36s cubic-bezier(0.22, 0.61, 0.21, 1) both;
+}
+
+/* Subtle float for contact FAB & scroll cue */
+@keyframes anim-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+.anim-float {
+  animation: anim-float 3s ease-in-out infinite;
+}
+
+/* SVG stroke draw for area chart line */
+@keyframes anim-line-draw {
+  from { stroke-dashoffset: 1200; }
+  to { stroke-dashoffset: 0; }
+}
+.anim-chart-line {
+  stroke-dasharray: 1200;
+  animation: anim-line-draw 1.1s cubic-bezier(0.22, 0.61, 0.21, 1) both;
+}
+
+/* Floating contact FAB pulse ring */
+@keyframes anim-fab-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(0, 125, 182, 0.45); }
+  70% { box-shadow: 0 0 0 14px rgba(0, 125, 182, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(0, 125, 182, 0); }
+}
+.anim-fab-pulse {
+  animation: anim-fab-pulse 2.4s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
+  .mask-line > span { transform: none !important; animation: none !important; }
+  .custom-light-blue-underline .blue-underline:after,
+  .anim-bar-x, .card-gleam-shine, .anim-spin-smooth, .anim-flow-dot,
+  .anim-ring-ripple, .anim-row, .anim-float, .anim-chart-line, .anim-fab-pulse {
+    animation: none !important;
+  }
+  .card-gleam-host:hover { transform: none !important; }
+}
+
+/* ========================================================================
+   TRANSACTION-SPECIFIC ANIMATIONS (Transfer, Check Deposit, Bill Payment,
+   Zelle®, Commercial Wire, Rewards Redemption)
+   ======================================================================== */
+
+/* 1. Transfer: money packet gliding from source account to destination */
+@keyframes tx-coin-glide {
+  0% { transform: translateX(0) scale(0.75); opacity: 0; }
+  15% { opacity: 1; transform: translateX(18px) scale(1.05); }
+  50% { transform: translateX(74px) scale(1.12); opacity: 1; }
+  85% { opacity: 1; transform: translateX(132px) scale(1.02); }
+  100% { transform: translateX(152px) scale(0.75); opacity: 0; }
+}
+.tx-coin-glide {
+  animation: tx-coin-glide 1.35s cubic-bezier(0.45, 0, 0.35, 1) infinite;
+}
+
+@keyframes tx-rail-flow {
+  from { stroke-dashoffset: 32; }
+  to { stroke-dashoffset: 0; }
+}
+.tx-rail-flow {
+  stroke-dasharray: 6 6;
+  animation: tx-rail-flow 0.75s linear infinite;
+}
+
+@keyframes tx-node-pop {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+.tx-node-pop {
+  animation: tx-node-pop 1.35s ease-in-out infinite;
+}
+
+/* 2. Check Deposit: OCR laser scan sweep + ENDORSED stamp */
+@keyframes tx-laser-scan {
+  0% { top: 8%; opacity: 0.95; }
+  50% { top: 86%; opacity: 1; }
+  100% { top: 8%; opacity: 0.95; }
+}
+.tx-laser-scan {
+  animation: tx-laser-scan 1.45s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+@keyframes tx-stamp-slam {
+  0% { opacity: 0; transform: scale(1.85) rotate(-14deg); }
+  65% { opacity: 1; transform: scale(0.94) rotate(-8deg); }
+  100% { opacity: 1; transform: scale(1) rotate(-8deg); }
+}
+.tx-stamp-slam {
+  animation: tx-stamp-slam 0.45s cubic-bezier(0.22, 0.61, 0.21, 1) 0.55s both;
+}
+
+/* 3. Bill Payment: envelope arcing from invoice to payee */
+@keyframes tx-bill-arc {
+  0% { transform: translate(0px, 4px) scale(0.85) rotate(-8deg); opacity: 0; }
+  18% { opacity: 1; }
+  50% { transform: translate(66px, -24px) scale(1.08) rotate(4deg); opacity: 1; }
+  84% { opacity: 1; }
+  100% { transform: translate(134px, 2px) scale(0.85) rotate(12deg); opacity: 0; }
+}
+.tx-bill-arc {
+  animation: tx-bill-arc 1.4s cubic-bezier(0.42, 0, 0.35, 1) infinite;
+}
+
+/* 4. Zelle®: rapid instant ripple & lightning zip */
+@keyframes tx-zelle-wave {
+  0% { transform: scale(0.65); opacity: 0.8; }
+  100% { transform: scale(1.85); opacity: 0; }
+}
+.tx-zelle-wave {
+  animation: tx-zelle-wave 1.25s cubic-bezier(0.22, 0.61, 0.21, 1) infinite;
+}
+
+@keyframes tx-zip-streak {
+  0% { transform: translateX(-20px) scaleX(0.5); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translateX(130px) scaleX(1.1); opacity: 0; }
+}
+.tx-zip-streak {
+  animation: tx-zip-streak 0.9s cubic-bezier(0.22, 0.61, 0.21, 1) infinite;
+}
+
+/* 5. Domestic Wire: relay hops across Fedwire bridge */
+@keyframes tx-wire-hop {
+  0% { left: 6%; opacity: 0; transform: scale(0.7); }
+  12% { opacity: 1; transform: scale(1); }
+  48% { left: 48%; transform: scale(1.15); }
+  88% { opacity: 1; transform: scale(1); }
+  100% { left: 88%; opacity: 0; transform: scale(0.7); }
+}
+.tx-wire-hop {
+  animation: tx-wire-hop 1.5s cubic-bezier(0.45, 0, 0.35, 1) infinite;
+}
+
+/* 6. Celebratory radial sparkles around AnimatedSuccessCheck */
+@keyframes tx-sparkle-pop {
+  0% { opacity: 0; transform: rotate(var(--deg)) translateY(0) scale(0.3); }
+  45% { opacity: 1; transform: rotate(var(--deg)) translateY(-38px) scale(1); }
+  100% { opacity: 0; transform: rotate(var(--deg)) translateY(-48px) scale(0.2); }
+}
+.tx-sparkle {
+  animation: tx-sparkle-pop 0.85s cubic-bezier(0.22, 0.61, 0.21, 1) 0.16s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tx-coin-glide, .tx-rail-flow, .tx-node-pop, .tx-laser-scan,
+  .tx-stamp-slam, .tx-bill-arc, .tx-zelle-wave, .tx-zip-streak,
+  .tx-wire-hop, .tx-sparkle {
+    animation: none !important;
+  }
+}

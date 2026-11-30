@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" viewBox="0 45 210 160">
+  <!-- Generator: Adobe Illustrator 29.4.0, SVG Export Plug-In . SVG Version: 2.1.0 Build 152)  -->
+  <defs>
+    <style>
+      .st0, .st1 {
+        fill: none;
+      }
+
+      .st1 {
+        stroke: #004b7e;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 3.71px;
+      }
+
+      .st2 {
+        clip-path: url(#clippath);
+      }
+    </style>
+    <clipPath id="clippath">
+      <rect class="st0" x="2" y="49" width="203.9" height="152"/>
+    </clipPath>
+  </defs>
+  <g class="st2">
+    <g>
+      <path class="st1" d="M4.85,199.54h195.23M21.75,123.8v-47.78l72.44-25.56v34.96"/>
+      <path class="st1" d="M74.23,199.54v-119.15l80.99,20.42v98.73M88.69,121.99h52.1M88.69,147.3h52.1M88.69,172.62h52.1M186.94,123.31s-17.89,22.58-17.51,43.09c.38,20.48,17.51,18.96,17.51,18.96,0,0,17.14,1.52,17.51-18.96s-17.51-43.09-17.51-43.09M186.94,151.83v47.71M20.97,123.31S3.08,145.92,3.45,166.4c.38,20.48,17.51,18.96,17.51,18.96,0,0,17.14,1.52,17.51-18.96s-17.51-43.09-17.51-43.09M20.97,151.83v47.71M44.94,98h29.3M44.94,123.31h29.3M44.94,148.63h29.3"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,1487 @@
+import { useEffect, useMemo, useState } from "react";
+import { DemoBanner } from "../components/auth/AuthChrome";
+import {
+  AlertTriangleIcon,
+  AwardIcon,
+  BellRingIcon,
+  FileTextIcon,
+  GridIcon,
+  LandmarkIcon,
+  LogOutIcon,
+  SlidersIcon,
+  SnowflakeIcon,
+  TransferIcon,
+  TrendingUpIcon,
+  UsersIcon,
+} from "../components/dashboard/DashboardIcons";
+import { CloseIcon, EqualHousingMark, SearchIcon, ShieldIcon } from "../components/icons";
+import {
+  AdminToast,
+  AreaChart,
+  Badge,
+  SectionHeader,
+  StatCard,
+  Toggle,
+  VolumeBars,
+} from "../components/admin/AdminWidgets";
+import {
+  formatCurrency,
+  INITIAL_ACCOUNTS,
+  INITIAL_BUSINESS_APPROVALS,
+  INITIAL_EMPLOYEE_CARDS,
+  INITIAL_POSITIVE_PAY,
+  INITIAL_TRANSACTIONS,
+  type AccountRecord,
+  type EmployeeCard,
+  type PendingBusinessApproval,
+  type PositivePayException,
+  type TransactionItem,
+} from "../data/dashboardData";
+import {
+  ADMIN_CUSTOMERS,
+  ADMIN_STAFF,
+  DEPOSIT_TREND,
+  SEED_AUDIT,
+  SYSTEM_STATUS,
+  WEEKLY_VOLUME,
+  type AdminCustomer,
+  type AuditEntry,
+} from "../data/adminData";
+import { adminHref, navigate, type AdminSection } from "../lib/router";
+
+const NAV_ITEMS: { id: AdminSection; label: string; icon: typeof GridIcon }[] = [
+  { id: "overview", label: "Overview", icon: GridIcon },
+  { id: "customers", label: "Customers", icon: UsersIcon },
+  { id: "accounts", label: "Accounts", icon: LandmarkIcon },
+  { id: "approvals", label: "Approvals", icon: AlertTriangleIcon },
+  { id: "cards", label: "Cards", icon: AwardIcon },
+  { id: "rates", label: "Rates & Fees", icon: SlidersIcon },
+  { id: "staff", label: "Staff", icon: ShieldIcon },
+  { id: "audit", label: "Audit Log", icon: FileTextIcon },
+];
+
+const SECTION_META: Record<AdminSection, { title: string; sub: string }> = {
+  overview: { title: "Operations Overview", sub: "Bank-wide snapshot · Wednesday, February 25, 2026" },
+  customers: { title: "Customer Management", sub: "Search, review, and manage customer relationships" },
+  accounts: { title: "Account Administration", sub: "All deposit, credit, and loan accounts on the core" },
+  approvals: { title: "Approvals Queue", sub: "Dual-control wires, ACH batches, and Positive Pay exceptions" },
+  cards: { title: "Card Programs", sub: "BancEdge® commercial cards and employee card controls" },
+  rates: { title: "Rates & Fees", sub: "Published deposit rates, loan pricing, and platform features" },
+  staff: { title: "Staff Administration", sub: "Manage roles, assignments, access, and availability" },
+  audit: { title: "Audit Log", sub: "Administrative and system events for compliance review" },
+};
+
+function initials(name: string) {
+  return name
+    .replace(/[^a-zA-Z ]/g, "")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+}
+
+function readDemoState<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(`banc-admin:${key}`);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeDemoState<T>(key: string, value: T) {
+  try {
+    window.localStorage.setItem(`banc-admin:${key}`, JSON.stringify(value));
+  } catch {
+    // Demo state remains available for the current session even if storage is unavailable.
+  }
+}
+
+export function AdminConsole({ section }: { section: AdminSection }) {
+  const [query, setQuery] = useState("");
+  const [customers, setCustomers] = useState<AdminCustomer[]>(() => readDemoState("customers", ADMIN_CUSTOMERS));
+  const [approvals, setApprovals] = useState<PendingBusinessApproval[]>(() => readDemoState("approvals", INITIAL_BUSINESS_APPROVALS));
+  const [exceptions, setExceptions] = useState<PositivePayException[]>(() => readDemoState("exceptions", INITIAL_POSITIVE_PAY));
+  const [cards, setCards] = useState<EmployeeCard[]>(() => readDemoState("cards", INITIAL_EMPLOYEE_CARDS));
+  const [audit, setAudit] = useState<AuditEntry[]>(() => readDemoState("audit", SEED_AUDIT));
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const [staff, setStaff] = useState(() => readDemoState("staff", ADMIN_STAFF));
+  const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
+  const [segmentFilter, setSegmentFilter] = useState<"All" | "Personal" | "Business" | "Private">("All");
+  const [accountKindFilter, setAccountKindFilter] = useState<"all" | "deposit" | "credit" | "loan">("all");
+
+  const [rates, setRates] = useState(() => readDemoState("draft-rates", { savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 }));
+  const [publishedRates, setPublishedRates] = useState(() => readDemoState("rates", { savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 }));
+  const [features, setFeatures] = useState(() => readDemoState("features", { zelle: true, positivePay: true, autoSweep: true, dualControl: true }));
+
+  const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readDemoState("admin-accounts", INITIAL_ACCOUNTS));
+  const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readDemoState("admin-transactions", INITIAL_TRANSACTIONS));
+  const [showCreateAccount, setShowCreateAccount] = useState(false);
+  const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: "2026-01-01", owner: "Marina Solano" });
+  const [historyStart, setHistoryStart] = useState("2026-01-01");
+  const [historyEnd, setHistoryEnd] = useState("2026-02-26");
+  const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("weekly");
+  const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
+
+  const [showCreateCustomer, setShowCreateCustomer] = useState(false);
+  const [newCustomer, setNewCustomer] = useState({ name: "", email: "", phone: "", city: "", segment: "Personal" as AdminCustomer["segment"] });
+
+  const pendingCount =
+    approvals.filter((a) => a.status === "pending").length +
+    exceptions.filter((e) => e.decision === "pending").length;
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3400);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const notify = (text: string) => setToast({ id: Date.now(), text });
+
+  const pushAudit = (action: string, detail: string, severity: AuditEntry["severity"] = "info") =>
+    setAudit((prev) => [
+      {
+        id: `AUD-${9100 + prev.length}`,
+        time: "Just now",
+        actor: "Alex Mercer",
+        action,
+        detail,
+        severity,
+      },
+      ...prev,
+    ]);
+
+  /* ------------------------------ actions ------------------------------ */
+
+  const decideApproval = (id: string, decision: "approved" | "rejected") => {
+    const item = approvals.find((a) => a.id === id);
+    if (!item || item.status !== "pending") return;
+    setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: decision } : a)));
+    pushAudit(
+      decision === "approved" ? "Payment approved" : "Payment rejected",
+      `${item.type} · ${item.title} · ${formatCurrency(item.amount)} initiated by ${item.initiatedBy}.`,
+      decision === "approved" ? "info" : "warning",
+    );
+    notify(
+      decision === "approved"
+        ? `Approved · ${item.type} of ${formatCurrency(item.amount)} released for processing.`
+        : `Rejected · ${item.type} returned to ${item.initiatedBy.split(" (")[0]}.`,
+    );
+  };
+
+  const decideException = (id: string, decision: "approved" | "returned") => {
+    const item = exceptions.find((e) => e.id === id);
+    if (!item || item.decision !== "pending") return;
+    setExceptions((prev) => prev.map((e) => (e.id === id ? { ...e, decision } : e)));
+    pushAudit(
+      decision === "approved" ? "Positive Pay check paid" : "Positive Pay check returned",
+      `Check #${item.checkNumber} · ${item.payee} · ${formatCurrency(item.amount)}. ${item.reason}`,
+      decision === "approved" ? "warning" : "critical",
+    );
+    notify(
+      decision === "approved"
+        ? `Check #${item.checkNumber} authorized for payment.`
+        : `Check #${item.checkNumber} marked return — funds protected.`,
+    );
+  };
+
+  const toggleCustomerStatus = (id: string) => {
+    const c = customers.find((x) => x.id === id);
+    if (!c) return;
+    const next = c.status === "Active" ? "Restricted" : "Active";
+    setCustomers((prev) => prev.map((x) => (x.id === id ? { ...x, status: next } : x)));
+    if (selectedCustomer?.id === id) setSelectedCustomer({ ...c, status: next });
+    pushAudit(
+      next === "Restricted" ? "Customer restricted" : "Customer restored",
+      `${c.name} (${c.id}) account access set to ${next.toLowerCase()} from the admin console.`,
+      next === "Restricted" ? "warning" : "info",
+    );
+    notify(`${c.name} is now ${next}.`);
+  };
+
+  const toggleCardFrozen = (id: string) => {
+    const card = cards.find((c) => c.id === id);
+    if (!card) return;
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, frozen: !c.frozen } : c)));
+    pushAudit(
+      card.frozen ? "Employee card unfrozen" : "Employee card frozen",
+      `${card.holder} · card ending ${card.last4} (${card.role}).`,
+      card.frozen ? "info" : "warning",
+    );
+    notify(`Card ending ${card.last4} ${card.frozen ? "unfrozen and active" : "frozen"}.`);
+  };
+
+  const publishRates = () => {
+    setPublishedRates({ ...rates });
+    pushAudit(
+      "Rate sheet published",
+      `Savings ${rates.savings.toFixed(2)}% APY · CD ${rates.cd.toFixed(2)}% APY · Money Market ${rates.moneyMarket.toFixed(2)}% APY · LOC ${rates.loc.toFixed(2)}% APR · Card ${rates.card.toFixed(2)}% APR.`,
+    );
+    notify("New rate sheet published to all channels.");
+  };
+
+  const ratesDirty = JSON.stringify(rates) !== JSON.stringify(publishedRates);
+
+  const createCustomer = () => {
+    if (!newCustomer.name.trim() || !newCustomer.email.trim()) {
+      notify("Enter a customer name and email.");
+      return;
+    }
+    const id = `CUS-${1000 + customers.length + 1}`;
+    const customer: AdminCustomer = {
+      id,
+      name: newCustomer.name.trim(),
+      segment: newCustomer.segment,
+      email: newCustomer.email.trim(),
+      phone: newCustomer.phone.trim() || "Not provided",
+      city: newCustomer.city.trim() || "Not provided",
+      since: "Just now",
+      accounts: 0,
+      balance: 0,
+      kyc: "Pending",
+      status: "Active",
+    };
+    setCustomers((prev) => [customer, ...prev]);
+    setNewCustomer({ name: "", email: "", phone: "", city: "", segment: "Personal" });
+    setShowCreateCustomer(false);
+    pushAudit("Customer created", `${customer.name} (${customer.id}) created with pending KYC status.`);
+    notify(`${customer.name} was created.`);
+  };
+
+  const toggleStaffStatus = (id: string) => {
+    const member = staff.find((s) => s.id === id);
+    if (!member) return;
+    const nextStatus = member.status === "Offline" ? "Online" : "Offline";
+    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, status: nextStatus, lastActive: nextStatus === "Online" ? "Now" : "Disabled" } : s)));
+    pushAudit(nextStatus === "Offline" ? "Staff access disabled" : "Staff access enabled", `${member.name} (${member.role}) access set to ${nextStatus.toLowerCase()}.`, nextStatus === "Offline" ? "warning" : "info");
+    notify(`${member.name} access ${nextStatus === "Offline" ? "disabled" : "enabled"}.`);
+  };
+
+  const createBackdatedAccount = () => {
+    const balance = Number(newAccount.balance);
+    if (!newAccount.name.trim() || !Number.isFinite(balance) || balance < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(newAccount.openedDate)) {
+      notify("Enter a valid name, balance, and opening date.");
+      return;
+    }
+    const id = `admin-${Date.now()}`;
+    const account: AccountRecord = {
+      id: id as AccountRecord["id"],
+      group: newAccount.kind === "loan" ? "business" : "personal",
+      kind: newAccount.kind,
+      name: newAccount.name.trim(),
+      shortName: newAccount.name.trim(),
+      subtitle: `${newAccount.owner} · Admin-created account`,
+      mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
+      fullAccountNumber: `ADM-${Math.floor(100000000 + Math.random() * 900000000)}`,
+      routingNumber: "122238200",
+      balance,
+      available: balance,
+      status: "Active",
+      entityName: newAccount.owner,
+      openedDate: newAccount.openedDate,
+      monthlyFee: "$0.00 / mo",
+    };
+    setAdminAccounts((prev) => [account, ...prev]);
+    pushAudit("Account opened with backdate", `${account.name} (${account.mask}) opened ${newAccount.openedDate} for ${newAccount.owner} with ${formatCurrency(balance)}.`);
+    setShowCreateAccount(false);
+    setNewAccount({ name: "", kind: "deposit", balance: "", openedDate: "2026-01-01", owner: "Marina Solano" });
+    notify("Backdated account created.");
+  };
+
+  const generateBackdatedHistory = () => {
+    const start = new Date(`${historyStart}T12:00:00Z`);
+    const end = new Date(`${historyEnd}T12:00:00Z`);
+    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > new Date()) {
+      notify("Choose a valid date range ending today or earlier.");
+      return;
+    }
+    const eligible = adminAccounts.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
+    if (eligible.length === 0) {
+      notify("Create an account before generating history.");
+      return;
+    }
+    const stepDays = historyCadence === "daily" ? 1 : historyCadence === "weekly" ? 7 : historyCadence === "monthly" ? 30 : 365;
+    const generated: TransactionItem[] = [];
+    for (let cursor = new Date(start), eventIndex = 0; cursor <= end && generated.length < 2500; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
+      for (let slot = 0; slot < historyPerPeriod && generated.length < 2500; slot++) {
+        const account = eligible[eventIndex % eligible.length];
+        const opening = account.openedDate ? new Date(`${account.openedDate}T12:00:00Z`) : null;
+        if (opening && cursor < opening) continue;
+        const purchase = Math.round((12 + ((eventIndex * 37 + slot * 19) % 174) + slot * 0.25) * 100) / 100;
+        const isDeposit = (eventIndex + slot) % 3 === 0;
+        const amount = isDeposit ? purchase * 10 : -purchase;
+        generated.push({
+          id: `adm-tx-${Date.now()}-${eventIndex}-${slot}`,
+          accountId: account.id,
+          date: cursor.toISOString().slice(0, 10),
+          merchant: isDeposit ? "Admin Injected Payroll Deposit" : "Admin Injected Merchant Purchase",
+          category: isDeposit ? "Income" : "Simulated Purchase",
+          method: isDeposit ? "ACH" : "Debit Card",
+          amount,
+          status: "Posted",
+          reference: `ADM-${Math.floor(100000 + Math.random() * 900000)}`,
+          memo: `Generated ${historyCadence} ledger activity`,
+        });
+      }
+    }
+    setAdminTransactions((prev) => [...generated, ...prev]);
+    pushAudit("Ledger history injected", `${generated.length} backdated transaction(s) generated from ${historyStart} through ${historyEnd} at ${historyCadence} cadence.`);
+    notify(`${generated.length} ledger transactions generated.`);
+  };
+
+  /* ------------------------------ derived ------------------------------ */
+
+  const filteredCustomers = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return customers.filter((c) => {
+      if (segmentFilter !== "All" && c.segment !== segmentFilter) return false;
+      if (!q) return true;
+      return `${c.name} ${c.email} ${c.id} ${c.city}`.toLowerCase().includes(q);
+    });
+  }, [customers, query, segmentFilter]);
+
+  const filteredAccounts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return adminAccounts.filter((a) => {
+      if (accountKindFilter !== "all" && a.kind !== accountKindFilter) return false;
+      if (!q) return true;
+      return `${a.name} ${a.mask} ${a.entityName ?? ""}`.toLowerCase().includes(q);
+    });
+  }, [query, accountKindFilter]);
+
+  const totalDeposits = INITIAL_ACCOUNTS.filter((a) => a.kind === "deposit").reduce((s, a) => s + a.balance, 0);
+  const totalCredit = INITIAL_ACCOUNTS.filter((a) => a.kind === "credit").reduce((s, a) => s + a.balance, 0);
+  const totalLoans = INITIAL_ACCOUNTS.filter((a) => a.kind === "loan").reduce((s, a) => s + a.balance, 0);
+
+  /* ------------------------------ effects ------------------------------ */
+
+  useEffect(() => writeDemoState("customers", customers), [customers]);
+  useEffect(() => writeDemoState("approvals", approvals), [approvals]);
+  useEffect(() => writeDemoState("exceptions", exceptions), [exceptions]);
+  useEffect(() => writeDemoState("cards", cards), [cards]);
+  useEffect(() => writeDemoState("audit", audit), [audit]);
+  useEffect(() => writeDemoState("staff", staff), [staff]);
+  useEffect(() => writeDemoState("draft-rates", rates), [rates]);
+  useEffect(() => writeDemoState("rates", publishedRates), [publishedRates]);
+  useEffect(() => writeDemoState("features", features), [features]);
+  useEffect(() => writeDemoState("admin-accounts", adminAccounts), [adminAccounts]);
+  useEffect(() => writeDemoState("admin-transactions", adminTransactions), [adminTransactions]);
+
+  /* ------------------------------ render ------------------------------ */
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#f2f5f8] font-sans text-[#12242f]">
+      <DemoBanner />
+
+      <div className="flex flex-1">
+        {/* ============ Sidebar ============ */}
+        <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col bg-[#001b2c] text-white lg:flex">
+          <div className="border-b border-white/10 px-5 py-5">
+            <img src="/boc-logo-rev.svg" alt="Banc of California" className="h-9 w-auto object-contain" />
+            <p className="mt-3 text-[10px] font-bold uppercase tracking-[0.22em] text-[#7ed3f2]">
+              Admin Console
+            </p>
+          </div>
+
+          <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Admin sections">
+            {NAV_ITEMS.map((item) => {
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigate(adminHref(item.id))}
+                  aria-current={active ? "page" : undefined}
+                  className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold transition-colors ${
+                    active ? "bg-[#007db6] text-white" : "text-white/70 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {active && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#fcb900]" aria-hidden />}
+                  <item.icon className={`h-4.5 w-4.5 ${active ? "text-white" : "text-[#7ed3f2]"}`} />
+                  {item.label}
+                  {item.id === "approvals" && pendingCount > 0 && (
+                    <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-[#e2711d] px-1.5 text-[10px] font-bold text-white">
+                      {pendingCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            <div className="pt-5">
+              <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/40">
+                Quick links
+              </p>
+              <a
+                href="#/dashboard"
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <TransferIcon className="h-4.5 w-4.5 text-[#7ed3f2]" />
+                User dashboard
+              </a>
+              <a
+                href="#"
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <LandmarkIcon className="h-4.5 w-4.5 text-[#7ed3f2]" />
+                Public website
+              </a>
+            </div>
+          </nav>
+
+          <div className="border-t border-white/10 p-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#007db6] font-display text-[12px] font-bold text-white">
+                AM
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12.5px] font-bold">Alex Mercer</p>
+                <p className="truncate text-[10.5px] text-[#7ed3f2]">System Administrator</p>
+              </div>
+              <a href="#/signin" aria-label="Sign out" className="text-white/60 transition-colors hover:text-white">
+                <LogOutIcon className="h-4.5 w-4.5" />
+              </a>
+            </div>
+          </div>
+        </aside>
+
+        {/* ============ Main column ============ */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Top bar */}
+          <header className="sticky top-0 z-40 border-b border-[#e2e7ec] bg-white">
+            <div className="flex h-[62px] items-center gap-3 px-4 sm:px-6">
+              <div className="min-w-0">
+                <h1 className="truncate font-display text-[17px] font-bold leading-tight text-[#12242f]">
+                  {SECTION_META[section].title}
+                </h1>
+                <p className="hidden truncate text-[11px] text-[#7a8894] sm:block">{SECTION_META[section].sub}</p>
+              </div>
+
+              <div className="relative mx-auto hidden w-full max-w-sm md:block">
+                <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8a97a1]" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search customers, accounts…"
+                  className="h-10 w-full rounded-full border border-[#d5dde3] bg-[#f4f6f8] pl-10 pr-4 text-[13px] outline-none transition-colors placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:bg-white focus:ring-2 focus:ring-[#007db6]/15"
+                />
+              </div>
+
+              <div className="ml-auto flex items-center gap-2 md:ml-0">
+                <span className="hidden items-center gap-1.5 rounded-full bg-[#fff6dc] px-3 py-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#9b6d00] sm:inline-flex">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#e0a400]" />
+                  Operations environment
+                </span>
+                <button
+                  type="button"
+                  onClick={() => navigate(adminHref("approvals"))}
+                  aria-label="Pending approvals"
+                  className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
+                >
+                  <BellRingIcon className="h-5 w-5" />
+                  {pendingCount > 0 && (
+                    <span className="anim-pulse-dot absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#e2711d] px-1 text-[9px] font-bold text-white">
+                      {pendingCount}
+                    </span>
+                  )}
+                </button>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#001b2c] font-display text-[11px] font-bold text-white lg:hidden">
+                  AM
+                </span>
+              </div>
+            </div>
+
+            {/* Mobile section nav */}
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-t border-[#eef1f4] px-4 py-2 lg:hidden">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigate(adminHref(item.id))}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold ${
+                    section === item.id ? "bg-[#001b2c] text-white" : "bg-[#eef2f4] text-[#51606c]"
+                  }`}
+                >
+                  {item.label}
+                  {item.id === "approvals" && pendingCount > 0 ? ` (${pendingCount})` : ""}
+                </button>
+              ))}
+            </div>
+          </header>
+
+          <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6">
+            <div key={section} className="anim-section">
+            {section === "overview" && (
+              <OverviewSection
+                pendingCount={pendingCount}
+                approvals={approvals}
+                audit={audit}
+                onDecide={decideApproval}
+                onGoApprovals={() => navigate(adminHref("approvals"))}
+                onGoAudit={() => navigate(adminHref("audit"))}
+              />
+            )}
+
+            {section === "customers" && (
+              <>
+                <SectionHeader
+                  title="Customers"
+                  sub={`${filteredCustomers.length} of ${customers.length} relationships shown`}
+                  action={
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateCustomer(true)}
+                        className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white hover:bg-[#00608c]"
+                      >
+                        + New customer
+                      </button>
+                      {(["All", "Personal", "Business", "Private"] as const).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setSegmentFilter(s)}
+                          className={`rounded-full px-3.5 py-1.5 text-[11px] font-bold transition-colors ${
+                            segmentFilter === s
+                              ? "bg-[#001b2c] text-white"
+                              : "bg-white text-[#51606c] ring-1 ring-[#d5dde3] hover:text-[#007db6]"
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  }
+                />
+                <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                        <th className="px-5 py-3">Customer</th>
+                        <th className="hidden px-4 py-3 md:table-cell">Segment</th>
+                        <th className="hidden px-4 py-3 sm:table-cell">Accounts</th>
+                        <th className="px-4 py-3 text-right">Relationship balance</th>
+                        <th className="hidden px-4 py-3 lg:table-cell">KYC</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0f3f6]">
+                      {filteredCustomers.map((c) => (
+                        <tr key={c.id} className="transition-colors hover:bg-[#f7fbfe]">
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-3">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#eaf5fb] font-display text-[11px] font-bold text-[#007db6]">
+                                {initials(c.name)}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate font-bold text-[#12242f]">{c.name}</p>
+                                <p className="truncate text-[11px] text-[#7a8894]">
+                                  {c.id} · {c.city}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="hidden px-4 py-3.5 md:table-cell">
+                            <Badge tone={c.segment === "Business" ? "navy" : c.segment === "Private" ? "amber" : "blue"}>
+                              {c.segment}
+                            </Badge>
+                          </td>
+                          <td className="hidden px-4 py-3.5 text-center tabular-nums sm:table-cell">{c.accounts}</td>
+                          <td className="px-4 py-3.5 text-right font-display font-bold tabular-nums text-[#12242f]">
+                            {formatCurrency(c.balance)}
+                          </td>
+                          <td className="hidden px-4 py-3.5 lg:table-cell">
+                            <Badge tone={c.kyc === "Verified" ? "green" : c.kyc === "Pending" ? "amber" : "red"}>
+                              {c.kyc}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <Badge tone={c.status === "Active" ? "green" : "red"}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${c.status === "Active" ? "bg-[#2fae66]" : "bg-[#e05252]"}`} />
+                              {c.status}
+                            </Badge>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCustomer(c)}
+                                className="rounded-full border border-[#cdd7de] px-3 py-1 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                              >
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleCustomerStatus(c.id)}
+                                className={`rounded-full px-3 py-1 text-[10.5px] font-bold transition-colors ${
+                                  c.status === "Active"
+                                    ? "bg-[#fdecec] text-[#b3261e] hover:bg-[#fbdcdc]"
+                                    : "bg-[#e9f7ef] text-[#1e7b45] hover:bg-[#d8f0e0]"
+                                }`}
+                              >
+                                {c.status === "Active" ? "Restrict" : "Restore"}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredCustomers.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-5 py-10 text-center text-[#7a8894]">
+                            No customers match “{query}”.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Create customer panel */}
+                {showCreateCustomer && (
+                  <div className="mt-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="font-display text-[15px] font-bold text-[#12242f]">Create new customer</h3>
+                    <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3.5">
+                      <div>
+                        <label htmlFor="new-customer-name" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Name
+                        </label>
+                        <input
+                          id="new-customer-name"
+                          type="text"
+                          value={newCustomer.name}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                          placeholder="Enter customer name"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-email" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Email
+                        </label>
+                        <input
+                          id="new-customer-email"
+                          type="email"
+                          value={newCustomer.email}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, email: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                          placeholder="Enter customer email"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-phone" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Phone
+                        </label>
+                        <input
+                          id="new-customer-phone"
+                          type="text"
+                          value={newCustomer.phone}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                          placeholder="Enter customer phone"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-city" className="text-[12px] font-semibold text-[#3c4c58]">
+                          City
+                        </label>
+                        <input
+                          id="new-customer-city"
+                          type="text"
+                          value={newCustomer.city}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, city: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                          placeholder="Enter customer city"
+                        />
+                      </div>
+
+                      <div className="col-span-2">
+                        <label htmlFor="new-customer-segment" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Segment
+                        </label>
+                        <select
+                          id="new-customer-segment"
+                          value={newCustomer.segment}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, segment: e.target.value as AdminCustomer["segment"] })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                        >
+                          <option value="Personal">Personal</option>
+                          <option value="Business">Business</option>
+                          <option value="Private">Private</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={createCustomer}
+                        className="flex-1 rounded-full bg-[#007db6] py-2 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                      >
+                        Create customer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateCustomer(false)}
+                        className="flex-1 rounded-full border border-[#cdd7de] bg-white py-2 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {section === "approvals" && (
+              <>
+                <SectionHeader
+                  title="Approvals queue"
+                  sub={`${pendingCount} item${pendingCount === 1 ? "" : "s"} awaiting a decision · dual-control policy applies over $10,000`}
+                />
+                <div className="grid gap-6 xl:grid-cols-2">
+                  {/* Wires & ACH */}
+                  <div className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="flex items-center gap-2 font-display text-[15px] font-bold text-[#12242f]">
+                      <TransferIcon className="h-4.5 w-4.5 text-[#007db6]" />
+                      Wires & ACH batches
+                    </h3>
+                    <div className="mt-4 space-y-3">
+                      {approvals.map((a) => (
+                        <div key={a.id} className="rounded-lg border border-[#e8eef3] bg-[#fbfcfd] p-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <Badge tone="navy">{a.type}</Badge>
+                              <p className="mt-2 text-[13px] font-bold text-[#12242f]">{a.title}</p>
+                              <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                                Initiated by {a.initiatedBy} · {a.dueDate}
+                              </p>
+                            </div>
+                            <p className="font-display text-[16px] font-bold tabular-nums text-[#12242f]">
+                              {formatCurrency(a.amount)}
+                            </p>
+                          </div>
+                          {a.status === "pending" ? (
+                            <div className="mt-3.5 flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => decideApproval(a.id, "approved")}
+                                className="flex-1 rounded-full bg-[#007db6] py-2 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                              >
+                                Approve & release
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => decideApproval(a.id, "rejected")}
+                                className="rounded-full border border-[#e05252] px-4 py-2 text-[11px] font-bold text-[#b3261e] transition-colors hover:bg-[#fdecec]"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="mt-3.5">
+                              <Badge tone={a.status === "approved" ? "green" : "red"}>
+                                {a.status === "approved" ? "Approved · released" : "Rejected · returned to initiator"}
+                              </Badge>
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Positive Pay */}
+                  <div className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="flex items-center gap-2 font-display text-[15px] font-bold text-[#12242f]">
+                      <ShieldIcon className="h-4.5 w-4.5 text-[#007db6]" />
+                      Positive Pay exceptions
+                    </h3>
+                    <div className="mt-4 space-y-3">
+                      {exceptions.map((e) => (
+                        <div key={e.id} className="rounded-lg border border-[#f3ddb0] bg-[#fffaf0] p-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-mono text-[12px] font-bold text-[#12242f]">Check #{e.checkNumber}</p>
+                              <p className="mt-1 text-[13px] font-bold text-[#12242f]">{e.payee}</p>
+                              <p className="mt-0.5 text-[11.5px] leading-snug text-[#7a8894]">
+                                {e.reason} · {e.presentedDate}
+                              </p>
+                            </div>
+                            <p className="font-display text-[16px] font-bold tabular-nums text-[#12242f]">
+                              {formatCurrency(e.amount)}
+                            </p>
+                          </div>
+                          {e.decision === "pending" ? (
+                            <div className="mt-3.5 flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => decideException(e.id, "returned")}
+                                className="flex-1 rounded-full bg-[#b3261e] py-2 text-[11px] font-bold text-white transition-colors hover:bg-[#8f1d17]"
+                              >
+                                Return check
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => decideException(e.id, "approved")}
+                                className="rounded-full border border-[#007db6] px-4 py-2 text-[11px] font-bold text-[#007db6] transition-colors hover:bg-[#eaf5fb]"
+                              >
+                                Pay check
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="mt-3.5">
+                              <Badge tone={e.decision === "approved" ? "amber" : "red"}>
+                                {e.decision === "approved" ? "Paid · exception overridden" : "Returned · blocked"}
+                              </Badge>
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-4 text-[11.5px] leading-relaxed text-[#7a8894]">
+                      Decisions must be recorded before the 2:00 PM PT cutoff. Returned checks are
+                      automatically blocked and the customer is notified.
+                    </p>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {section === "cards" && (
+              <>
+                <SectionHeader
+                  title="BancEdge® card programs"
+                  sub="Employee purchasing cards, spend caps, and instant freeze controls"
+                />
+                <div className="mb-6 grid gap-4 sm:grid-cols-3">
+                  <StatCard label="Active employee cards" value={String(cards.filter((c) => !c.frozen).length + 21)} sub="25 total incl. virtual cards" icon={<AwardIcon className="h-4.5 w-4.5" />} />
+                  <StatCard
+                    label="Spend this cycle"
+                    value={formatCurrency(cards.reduce((s, c) => s + c.monthSpend, 0))}
+                    sub="Across primary employee cards"
+                    icon={<TrendingUpIcon className="h-4.5 w-4.5" />}
+                  />
+                  <StatCard label="Rewards outstanding" value="148,920 pts" sub="≈ $1,489.20 in statement credits" icon={<AwardIcon className="h-4.5 w-4.5" />} />
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  {cards.map((c) => {
+                    const pct = Math.min(100, Math.round((c.monthSpend / c.monthlyLimit) * 100));
+                    return (
+                      <div
+                        key={c.id}
+                        className={`rounded-xl border bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)] ${
+                          c.frozen ? "border-[#f0c4c2]" : "border-[#e2e7ec]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-[14px] font-bold text-[#12242f]">{c.holder}</p>
+                            <p className="text-[11.5px] text-[#7a8894]">{c.role}</p>
+                          </div>
+                          <span className="rounded-md bg-[#001b2c] px-2 py-1 font-mono text-[10.5px] font-bold text-white">
+                            •••• {c.last4}
+                          </span>
+                        </div>
+                        <div className="mt-4">
+                          <div className="flex justify-between text-[11.5px]">
+                            <span className="font-semibold tabular-nums text-[#12242f]">
+                              {formatCurrency(c.monthSpend)} spent
+                            </span>
+                            <span className="text-[#7a8894]">cap {formatCurrency(c.monthlyLimit)}</span>
+                          </div>
+                          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#e8eef3]">
+                            <div
+                              className={`h-full rounded-full ${c.frozen ? "bg-[#e05252]" : "bg-[#007db6]"}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                        <div className="mt-4 flex items-center justify-between border-t border-[#f0f3f6] pt-3.5">
+                          <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${c.frozen ? "text-[#b3261e]" : "text-[#1e7b45]"}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${c.frozen ? "bg-[#e05252]" : "bg-[#2fae66]"}`} />
+                            {c.frozen ? "Frozen" : "Active"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleCardFrozen(c.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[10.5px] font-bold transition-colors ${
+                              c.frozen
+                                ? "bg-[#007db6] text-white hover:bg-[#00608c]"
+                                : "border border-[#cdd7de] text-[#3c4c58] hover:border-[#b3261e] hover:text-[#b3261e]"
+                            }`}
+                          >
+                            <SnowflakeIcon className="h-3.5 w-3.5" />
+                            {c.frozen ? "Unfreeze card" : "Freeze card"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {section === "rates" && (
+              <>
+                <SectionHeader
+                  title="Rates & platform features"
+                  sub="Changes apply to the store and dashboards after publishing"
+                  action={
+                    <button
+                      type="button"
+                      onClick={publishRates}
+                      disabled={!ratesDirty}
+                      className="rounded-full bg-[#007db6] px-5 py-2.5 text-[11.5px] font-bold text-white transition-all hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {ratesDirty ? "Publish changes" : "All changes published"}
+                    </button>
+                  }
+                />
+                <div className="grid gap-6 xl:grid-cols-2">
+                  <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="font-display text-[15px] font-bold text-[#12242f]">Published rates</h3>
+                    <div className="mt-5 space-y-6">
+                      {(
+                        [
+                          { key: "savings", label: "High-Yield Savings", unit: "% APY", min: 0, max: 6, step: 0.05 },
+                          { key: "cd", label: "12-Month CD", unit: "% APY", min: 0, max: 6, step: 0.05 },
+                          { key: "moneyMarket", label: "Commercial Money Market", unit: "% APY", min: 0, max: 6, step: 0.05 },
+                          { key: "loc", label: "Commercial Line of Credit", unit: "% APR", min: 4, max: 12, step: 0.05 },
+                          { key: "card", label: "BancEdge® Card Purchases", unit: "% APR", min: 10, max: 26, step: 0.1 },
+                        ] as const
+                      ).map((r) => (
+                        <div key={r.key}>
+                          <div className="flex items-center justify-between gap-3">
+                            <label htmlFor={`rate-${r.key}`} className="text-[12.5px] font-semibold text-[#3c4c58]">
+                              {r.label}
+                            </label>
+                            <span className="flex items-center gap-1.5">
+                              <input
+                                id={`rate-${r.key}`}
+                                type="number"
+                                min={r.min}
+                                max={r.max}
+                                step={r.step}
+                                value={rates[r.key]}
+                                onChange={(e) =>
+                                  setRates((prev) => ({ ...prev, [r.key]: Number(e.target.value) }))
+                                }
+                                className="w-20 rounded-lg border border-[#d5dde3] px-2 py-1.5 text-right font-display text-[13px] font-bold tabular-nums text-[#12242f] outline-none focus:border-[#007db6]"
+                              />
+                              <span className="text-[11px] font-semibold text-[#7a8894]">{r.unit}</span>
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={r.min}
+                            max={r.max}
+                            step={r.step}
+                            value={rates[r.key]}
+                            onChange={(e) =>
+                              setRates((prev) => ({ ...prev, [r.key]: Number(e.target.value) }))
+                            }
+                            className="mt-2 w-full accent-[#007db6]"
+                            aria-label={r.label}
+                          />
+                          {rates[r.key] !== publishedRates[r.key] && (
+                            <p className="mt-1 text-[11px] font-semibold text-[#9b6d00]">
+                              Published: {publishedRates[r.key].toFixed(2)}{r.unit} → pending change
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-6">
+                    <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                      <h3 className="font-display text-[15px] font-bold text-[#12242f]">Platform features</h3>
+                      <div className="mt-4 divide-y divide-[#f0f3f6]">
+                        {(
+                          [
+                            { key: "zelle", title: "Zelle® instant payments", desc: "Real-time transfers for enrolled personal accounts" },
+                            { key: "positivePay", title: "Positive Pay enforcement", desc: "Block checks that don't match the issued register" },
+                            { key: "autoSweep", title: "Nightly auto-sweep", desc: "Sweep excess balances to Commercial Money Market at 6 PM PT" },
+                            { key: "dualControl", title: "Dual-control wires over $10,000", desc: "Require a second approver before releasing large wires" },
+                          ] as const
+                        ).map((f) => (
+                          <div key={f.key} className="flex items-center justify-between gap-4 py-3.5">
+                            <div>
+                              <p className="text-[13px] font-bold text-[#12242f]">{f.title}</p>
+                              <p className="text-[11.5px] text-[#7a8894]">{f.desc}</p>
+                            </div>
+                            <Toggle
+                              label={f.title}
+                              checked={features[f.key]}
+                              onChange={() => {
+                                setFeatures((prev) => ({ ...prev, [f.key]: !prev[f.key] }));
+                                pushAudit(
+                                  "Feature toggled",
+                                  `${f.title} ${features[f.key] ? "disabled" : "enabled"} from the admin console.`,
+                                );
+                                notify(`${f.title} ${features[f.key] ? "disabled" : "enabled"}.`);
+                              }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                      <h3 className="font-display text-[15px] font-bold text-[#12242f]">System status</h3>
+                      <ul className="mt-3 space-y-2.5">
+                        {SYSTEM_STATUS.map((s) => (
+                          <li key={s.name} className="flex items-center justify-between text-[12.5px]">
+                            <span className="flex items-center gap-2 font-semibold text-[#3c4c58]">
+                              <span className={`h-2 w-2 rounded-full ${s.status === "Operational" ? "bg-[#2fae66]" : "bg-[#e0a400]"}`} />
+                              {s.name}
+                            </span>
+                            <span className="text-[#7a8894]">
+                              {s.status} · {s.uptime}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                      <h3 className="font-display text-[15px] font-bold text-[#12242f]">Administrators on duty</h3>
+                      <ul className="mt-3 divide-y divide-[#f0f3f6]">
+                        {ADMIN_STAFF.map((s) => (
+                          <li key={s.id} className="flex items-center gap-3 py-2.5">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#eaf5fb] font-display text-[10px] font-bold text-[#007db6]">
+                              {initials(s.name)}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[12.5px] font-bold text-[#12242f]">{s.name}</p>
+                              <p className="truncate text-[10.5px] text-[#7a8894]">
+                                {s.role} · {s.branch}
+                              </p>
+                            </div>
+                            <Badge tone={s.status === "Online" ? "green" : s.status === "Away" ? "amber" : "gray"}>
+                              {s.status}
+                            </Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {section === "staff" && (
+              <>
+                <SectionHeader title="Staff administration" sub={`${staff.length} staff identities · access changes are recorded in the audit log`} />
+                <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                        <th className="px-5 py-3">Staff</th>
+                        <th className="hidden px-4 py-3 md:table-cell">Role</th>
+                        <th className="hidden px-4 py-3 lg:table-cell">Branch</th>
+                        <th className="hidden px-4 py-3 sm:table-cell">Last active</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Access</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0f3f6]">
+                      {staff.map((member) => (
+                        <tr key={member.id} className="hover:bg-[#f7fbfe]">
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-3">
+                              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eaf5fb] font-display text-[11px] font-bold text-[#007db6]">{initials(member.name)}</span>
+                              <div>
+                                <p className="font-bold text-[#12242f]">{member.name}</p>
+                                <p className="text-[11px] text-[#7a8894]">{member.email}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="hidden px-4 py-3.5 md:table-cell"><Badge tone="navy">{member.role}</Badge></td>
+                          <td className="hidden px-4 py-3.5 text-[#51606c] lg:table-cell">{member.branch}</td>
+                          <td className="hidden px-4 py-3.5 text-[#51606c] sm:table-cell">{member.lastActive}</td>
+                          <td className="px-4 py-3.5"><Badge tone={member.status === "Online" ? "green" : member.status === "Away" ? "amber" : "gray"}>{member.status}</Badge></td>
+                          <td className="px-5 py-3.5 text-right">
+                            {member.role === "System Admin" ? <Badge tone="navy">Protected</Badge> : (
+                              <button type="button" onClick={() => toggleStaffStatus(member.id)} className={`rounded-full px-3 py-1.5 text-[10.5px] font-bold ${member.status === "Offline" ? "bg-[#e9f7ef] text-[#1e7b45]" : "border border-[#e05252] text-[#b3261e]"}`}>
+                                {member.status === "Offline" ? "Enable" : "Disable"}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {section === "audit" && (
+              <>
+                <SectionHeader
+                  title="Audit log"
+                  sub="Every administrative decision in this console is recorded here"
+                />
+                <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                        <th className="px-5 py-3">Time</th>
+                        <th className="hidden px-4 py-3 md:table-cell">Actor</th>
+                        <th className="px-4 py-3">Event</th>
+                        <th className="hidden px-4 py-3 lg:table-cell">Severity</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0f3f6]">
+                      {audit.map((e) => (
+                        <tr key={e.id} className="align-top transition-colors hover:bg-[#f7fbfe]">
+                          <td className="whitespace-nowrap px-5 py-3.5 font-semibold text-[#51606c]">{e.time}</td>
+                          <td className="hidden whitespace-nowrap px-4 py-3.5 font-semibold text-[#3c4c58] md:table-cell">
+                            {e.actor}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <p className="font-bold text-[#12242f]">{e.action}</p>
+                            <p className="mt-0.5 max-w-xl text-[11.5px] leading-snug text-[#7a8894]">{e.detail}</p>
+                          </td>
+                          <td className="hidden px-4 py-3.5 lg:table-cell">
+                            <Badge tone={e.severity === "critical" ? "red" : e.severity === "warning" ? "amber" : "gray"}>
+                              {e.severity}
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {section === "accounts" && (
+              <>
+                <SectionHeader
+                  title="Accounts on the core"
+                  sub={`${filteredAccounts.length} accounts · open accounts on a custom date and inject dated ledger activity`}
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateAccount(true)}
+                      className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white hover:bg-[#00608c]"
+                    >
+                      + Open account
+                    </button>
+                  }
+                />
+
+                {showCreateAccount && (
+                  <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6">
+                    <h3 className="font-display text-[15px] font-bold text-[#12242f]">Open a backdated account</h3>
+                    <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">Account name
+                        <input type="text" value={newAccount.name} onChange={(e) => setNewAccount({ ...newAccount, name: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">Account type
+                        <select value={newAccount.kind} onChange={(e) => setNewAccount({ ...newAccount, kind: e.target.value as AccountRecord["kind"] })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]">
+                          <option value="deposit">Deposit</option><option value="credit">Credit</option><option value="loan">Loan</option>
+                        </select>
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">Initial balance
+                        <input type="number" min="0" step="0.01" value={newAccount.balance} onChange={(e) => setNewAccount({ ...newAccount, balance: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">Opened date
+                        <input type="date" value={newAccount.openedDate} onChange={(e) => setNewAccount({ ...newAccount, openedDate: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">Account owner
+                        <input type="text" value={newAccount.owner} onChange={(e) => setNewAccount({ ...newAccount, owner: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      </label>
+                    </div>
+                    <div className="mt-4 flex gap-2">
+                      <button type="button" onClick={createBackdatedAccount} className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white">Open account</button>
+                      <button type="button" onClick={() => setShowCreateAccount(false)} className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c]">Cancel</button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6">
+                  <h3 className="font-display text-[15px] font-bold text-[#12242f]">Ledger history generator</h3>
+                  <p className="mt-1 text-[11.5px] text-[#7a8894]">Generate dated transactions that never occur before an account's opening date.</p>
+                  <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Start date
+                      <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">End date
+                      <input type="date" value={historyEnd} onChange={(e) => setHistoryEnd(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Cadence
+                      <select value={historyCadence} onChange={(e) => setHistoryCadence(e.target.value as typeof historyCadence)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]">
+                        <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Events per period
+                      <input type="number" min={1} max={5} value={historyPerPeriod} onChange={(e) => setHistoryPerPeriod(Math.max(1, Math.min(5, Number(e.target.value))))} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                    </label>
+                    <button type="button" onClick={generateBackdatedHistory} className="mt-5 rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white">Generate history</button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead><tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]"><th className="px-5 py-3">Account</th><th className="px-4 py-3">Owner</th><th className="px-4 py-3">Opened</th><th className="px-4 py-3 text-right">Balance</th><th className="px-5 py-3">Status</th></tr></thead>
+                    <tbody className="divide-y divide-[#f0f3f6]">
+                      {filteredAccounts.map((a) => (
+                        <tr key={a.id} className="hover:bg-[#f7fbfe]"><td className="px-5 py-3.5"><p className="font-bold">{a.name}</p><p className="text-[11px] text-[#7a8894]">{a.mask}</p></td><td className="px-4 py-3.5">{a.entityName ?? a.subtitle ?? "Marina Solano"}</td><td className="px-4 py-3.5">{a.openedDate ?? "Original account"}</td><td className="px-4 py-3.5 text-right font-bold">{formatCurrency(a.balance)}</td><td className="px-5 py-3.5"><Badge tone="green">{a.status}</Badge></td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            </div>
+          </main>
+
+          <footer className="mt-auto border-t border-[#dfe5ea] bg-white">
+            <div className="mx-auto flex min-h-[56px] w-full max-w-[1400px] flex-col items-start justify-center gap-2 px-4 text-[10.5px] sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldIcon className="h-3.5 w-3.5 text-[#007db6]" /> Member FDIC
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <EqualHousingMark className="h-5 w-5" /> Equal Housing Lender
+                </span>
+                <span>Routing 122 238 200</span>
+              </div>
+              <p className="text-[#8a97a1]">
+                © 2026 Banc of California · Internal Operations Console
+              </p>
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      {/* Customer detail modal */}
+      {selectedCustomer && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#001b2c]/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setSelectedCustomer(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#eaf5fb] font-display text-[14px] font-bold text-[#007db6]">
+                  {initials(selectedCustomer.name)}
+                </span>
+                <div>
+                  <h3 className="font-display text-[17px] font-bold text-[#12242f]">{selectedCustomer.name}</h3>
+                  <p className="text-[11.5px] text-[#7a8894]">
+                    {selectedCustomer.id} · Customer since {selectedCustomer.since}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCustomer(null)}
+                aria-label="Close"
+                className="rounded-full p-1.5 text-[#7a8894] transition-colors hover:bg-[#f2f5f8]"
+              >
+                <CloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3.5 text-[12.5px]">
+              {[
+                ["Segment", selectedCustomer.segment],
+                ["Email", selectedCustomer.email],
+                ["Phone", selectedCustomer.phone],
+                ["Location", selectedCustomer.city],
+                ["Accounts", String(selectedCustomer.accounts)],
+                ["Relationship balance", formatCurrency(selectedCustomer.balance)],
+                ["KYC status", selectedCustomer.kyc],
+                ["Access status", selectedCustomer.status],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">{k}</dt>
+                  <dd className="mt-0.5 font-semibold text-[#12242f]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="mt-6 flex gap-2">
+              <a
+                href="#/dashboard"
+                className="inline-flex items-center justify-center rounded-full bg-[#001b2c] px-5 py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#007db6]"
+              >
+                Open user dashboard
+              </a>
+              <button
+                type="button"
+                onClick={() => toggleCustomerStatus(selectedCustomer.id)}
+                className={`flex-1 rounded-full py-2.5 text-[11.5px] font-bold transition-colors ${
+                  selectedCustomer.status === "Active"
+                    ? "bg-[#b3261e] text-white hover:bg-[#8f1d17]"
+                    : "bg-[#1e7b45] text-white hover:bg-[#176338]"
+                }`}
+              >
+                {selectedCustomer.status === "Active" ? "Restrict account access" : "Restore account access"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedCustomer(null)}
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[11.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AdminToast toast={toast} />
+    </div>
+  );
+}
+
+/* ============================ Overview section ============================ */
+
+function OverviewSection({
+  pendingCount,
+  approvals,
+  audit,
+  onDecide,
+  onGoApprovals,
+  onGoAudit,
+}: {
+  pendingCount: number;
+  approvals: PendingBusinessApproval[];
+  audit: AuditEntry[];
+  onDecide: (id: string, d: "approved" | "rejected") => void;
+  onGoApprovals: () => void;
+  onGoAudit: () => void;
+}) {
+  const pending = approvals.filter((a) => a.status === "pending");
+
+  return (
+    <div className="space-y-6">
+      {/* KPI cards */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total customers" value="12,486" sub="relationships bank-wide" delta="+2.4%" icon={<UsersIcon className="h-4.5 w-4.5" />} />
+        <StatCard label="Total deposits" value="$9.84B" sub="across all deposit products" delta="+1.1%" icon={<LandmarkIcon className="h-4.5 w-4.5" />} />
+        <StatCard label="Transactions today" value="8,412" sub="$6.2M processed volume" delta="+0.8%" icon={<TransferIcon className="h-4.5 w-4.5" />} />
+        <StatCard
+          label="Pending approvals"
+          value={String(pendingCount)}
+          sub={pendingCount > 0 ? "wires, ACH & Positive Pay" : "queue is clear"}
+          icon={<AlertTriangleIcon className="h-4.5 w-4.5" />}
+        />
+      </div>
+
+      {/* Charts */}
+      <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
+        <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="font-display text-[15px] font-bold text-[#12242f]">Deposit growth</h3>
+              <p className="text-[11.5px] text-[#7a8894]">Total deposits · last 12 months ($B)</p>
+            </div>
+            <Badge tone="green">▲ 10.3% YoY</Badge>
+          </div>
+          <div className="mt-4">
+            <AreaChart data={DEPOSIT_TREND} format={(v) => `$${v.toFixed(2)}B`} />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+          <h3 className="font-display text-[15px] font-bold text-[#12242f]">Transaction volume</h3>
+          <p className="text-[11.5px] text-[#7a8894]">Transactions per day · last 7 days</p>
+          <VolumeBars data={WEEKLY_VOLUME} />
+        </div>
+      </div>
+
+      {/* Queue + activity */}
+      <div className="grid gap-6 xl:grid-cols-2">
+        <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-[15px] font-bold text-[#12242f]">Needs your review</h3>
+            <button type="button" onClick={onGoApprovals} className="text-[11.5px] font-bold text-[#007db6] hover:underline">
+              Open approvals queue →
+            </button>
+          </div>
+          <div className="mt-4 space-y-3">
+            {pending.length === 0 && (
+              <p className="rounded-lg bg-[#f4fbf7] px-4 py-3.5 text-[12.5px] font-semibold text-[#1e7b45]">
+                All wire & ACH approvals are decided. Positive Pay items may still be waiting in the queue.
+              </p>
+            )}
+            {pending.map((a) => (
+              <div key={a.id} className="rounded-lg border border-[#e8eef3] bg-[#fbfcfd] p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <Badge tone="navy">{a.type}</Badge>
+                    <p className="mt-2 text-[13px] font-bold text-[#12242f]">{a.title}</p>
+                    <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                      {a.initiatedBy} · {a.dueDate}
+                    </p>
+                  </div>
+                  <p className="font-display text-[15px] font-bold tabular-nums text-[#12242f]">
+                    {formatCurrency(a.amount)}
+                  </p>
+                </div>
+                <div className="mt-3.5 flex gap-2">
+                  <button
+
+                    type="button"
+                    onClick={() => decideApproval(a.id, "approved")}
+                    className="flex-1 rounded-full bg-[#007db6] py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => decideApproval(a.id, "rejected")}
+                    className="rounded-full border border-[#e05252] px-4 py-1.5 text-[11px] font-bold text-[#b3261e] transition-colors hover:bg-[#fdecec]"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-[15px] font-bold text-[#12242f]">Recent activity</h3>
+            <button type="button" onClick={onGoAudit} className="text-[11.5px] font-bold text-[#007db6] hover:underline">
+              View audit log →
+            </button>
+          </div>
+          <ul className="mt-4 divide-y divide-[#f0f3f6]">
+            {audit.slice(0, 5).map((e) => (
+              <li key={e.id} className="flex gap-3 py-3">
+                <span
+                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                    e.severity === "critical" ? "bg-[#e05252]" : e.severity === "warning" ? "bg-[#e0a400]" : "bg-[#007db6]"
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="text-[12.5px] font-bold text-[#12242f]">
+                    {e.action}
+                    <span className="ml-2 font-medium text-[#8a97a1]">{e.time}</span>
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#7a8894]">{e.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}

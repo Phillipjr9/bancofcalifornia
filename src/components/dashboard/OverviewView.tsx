@@ -1,0 +1,394 @@
+import { useMemo, useState } from "react";
+import {
+  formatCurrency,
+  type AccountRecord,
+  type TransactionItem,
+} from "../../data/dashboardData";
+import type { DashboardSection } from "../../lib/router";
+import { ArrowRight, CheckCircleIcon } from "../icons";
+import {
+  AlertTriangleIcon,
+  SendIcon,
+  TransferIcon,
+  UploadIcon,
+  ZapBoltIcon,
+} from "./DashboardIcons";
+import { ChatIcon } from "../icons";
+import type { ActionModalKind } from "./TransferModal";
+
+function accountRealSvg(id: AccountRecord["id"]): string {
+  switch (id) {
+    case "checking":
+      return "/real/BancEdge-CC-Icon-v1-tight.svg";
+    case "savings":
+      return "/real/growth-navy.svg";
+    case "cd":
+      return "/real/funds-navy.svg";
+    case "mortgage":
+      return "/real/Business-Banking-Icon-tight.svg";
+    case "business-checking":
+      return "/real/Small-Business-Banking-Icon-tight.svg";
+    case "business-savings":
+      return "/real/Business-Banking-Icon-tight.svg";
+    case "business-card":
+      return "/real/BancEdge-CC-Icon-v1-tight.svg";
+    case "business-credit":
+      return "/real/Commercial-Banking-Icon-tight.svg";
+    case "commercial-loan":
+      return "/real/Commercial-Banking-Icon-tight.svg";
+  }
+}
+
+function rowMetric(acc: AccountRecord): { label: string; value: number } {
+  if (acc.kind === "loan") return { label: "Remaining principal", value: acc.balance };
+  if (acc.id === "business-card") return { label: "Current balance", value: acc.balance };
+  if (acc.kind === "credit") return { label: "Available credit", value: acc.available };
+  if (acc.id === "cd") return { label: "Current value", value: acc.balance };
+  return { label: "Available", value: acc.available };
+}
+
+export function OverviewView({
+  accounts,
+  transactions,
+  onSelectAccount,
+  onOpenModal,
+  onOpenMessages,
+}: {
+  accounts: AccountRecord[];
+  transactions: TransactionItem[];
+  onSelectAccount: (section: DashboardSection) => void;
+  onOpenModal: (m: ActionModalKind) => void;
+  onOpenMessages: () => void;
+}) {
+  const byId = (id: AccountRecord["id"]) => accounts.find((a) => a.id === id)!;
+  const [railOpen, setRailOpen] = useState(true);
+  const [justOpened, setJustOpened] = useState<{
+    productName: string;
+    section: string;
+    firstName: string;
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem("boc-demo-just-opened");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { productName: string; section: string; firstName: string; ts: number };
+      return Date.now() - parsed.ts < 24 * 60 * 60 * 1000 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const dismissJustOpened = () => {
+    try {
+      localStorage.removeItem("boc-demo-just-opened");
+    } catch {
+      /* ignore */
+    }
+    setJustOpened(null);
+  };
+
+  const personalDeposits = accounts
+    .filter((a) => a.group === "personal" && a.kind === "deposit" && a.id !== "cd")
+    .reduce((s, a) => s + a.available, 0);
+  const businessDeposits = accounts
+    .filter((a) => a.group === "business" && a.kind === "deposit")
+    .reduce((s, a) => s + a.available, 0);
+
+  const spending = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of transactions) {
+      if (t.accountId !== "checking" || t.amount >= 0) continue;
+      map.set(t.category, (map.get(t.category) ?? 0) + Math.abs(t.amount));
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [transactions]);
+  const spendTotal = spending.reduce((s, [, v]) => s + v, 0) || 1;
+  const spendColors = ["#007db6", "#30bced", "#516f82", "#e0a400", "#7f95a5"];
+
+  const groups: {
+    title: string;
+    pictogram?: string;
+    total?: number;
+    totalLabel?: string;
+    accounts: AccountRecord[];
+    badge?: string;
+  }[] = [
+    {
+      title: "Checking & savings",
+      pictogram: "/real/Personal-Banking-Pictogram.svg",
+      total: personalDeposits,
+      totalLabel: "Total available",
+      accounts: [byId("checking"), byId("savings")],
+    },
+    {
+      title: "Certificates",
+      accounts: [byId("cd")],
+    },
+    {
+      title: "Loans",
+      accounts: [byId("mortgage")],
+    },
+    {
+      title: "Business · Golden Coast Provisions LLC",
+      pictogram: "/real/Business-Banking-Header-Pictogram.svg",
+      total: businessDeposits,
+      totalLabel: "Total available",
+      badge: "4 items need review",
+      accounts: [byId("business-checking"), byId("business-savings"), byId("business-card"), byId("business-credit"), byId("commercial-loan")],
+    },
+  ];
+
+  const quickActions = [
+    { label: "Transfer", icon: TransferIcon, onClick: () => onOpenModal({ kind: "transfer" }) },
+    {
+      label: "Pay a bill",
+      icon: SendIcon,
+      onClick: () => onOpenModal({ kind: "pay-liability", targetId: "business-card", fromId: "business-checking", suggestedAmount: byId("business-card").balance }),
+    },
+    { label: "Deposit a check", icon: UploadIcon, onClick: () => onOpenModal({ kind: "deposit", accountId: "checking" }) },
+    { label: "Send with Zelle®", icon: ZapBoltIcon, onClick: () => onOpenModal({ kind: "zelle", accountId: "checking" }) },
+    { label: "Messages", icon: ChatIcon, onClick: onOpenMessages },
+  ];
+
+  return (
+    <div className="boc-pop space-y-6">
+      {justOpened && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#bfe3c8] bg-[#f4fbf7] px-5 py-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1e7b45] text-white">
+              <CheckCircleIcon className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-[13.5px] font-bold text-[#12242f]">
+                Welcome{justOpened.firstName ? `, ${justOpened.firstName}` : ""} — your {justOpened.productName} is on its way
+              </p>
+              <p className="text-[11.5px] text-[#51606c]">
+                Your application was submitted successfully. Your account dashboard is ready while your welcome kit is prepared.
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                dismissJustOpened();
+                onSelectAccount(justOpened.section as DashboardSection);
+              }}
+              className="rounded-full bg-[#1e7b45] px-4 py-2 text-[11px] font-bold text-white transition-colors hover:bg-[#176338]"
+            >
+              View my account
+            </button>
+            <button
+              type="button"
+              onClick={dismissJustOpened}
+              className="rounded-full border border-[#cdd7de] bg-white px-4 py-2 text-[11px] font-bold text-[#51606c] transition-colors hover:border-[#1e7b45] hover:text-[#1e7b45]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+      {/* Greeting + quick actions */}
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-[12px] font-semibold text-[#7a8894]">Thursday, February 26, 2026</p>
+          <h1 className="mt-1 font-display text-[1.7rem] font-bold leading-tight text-[#12242f] sm:text-[2rem]">
+            Good afternoon, Marina
+          </h1>
+          <p className="mt-1 text-[13px] text-[#5b6770]">
+            Last sign-in: today, 8:42 AM · Irvine, CA · <span className="font-semibold text-[#1e7b45]">All accounts secure</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-4">
+          {quickActions.map((a) => (
+            <button key={a.label} type="button" onClick={a.onClick} className="group flex w-[74px] flex-col items-center gap-2">
+              <span className="flex h-13 w-13 items-center justify-center rounded-full border border-[#dbe3e9] bg-white p-3.5 text-[#007db6] shadow-[0_1px_3px_rgba(1,26,41,0.08)] transition-all duration-200 group-hover:-translate-y-0.5 group-hover:border-[#007db6] group-hover:bg-[#007db6] group-hover:text-white">
+                <a.icon className="h-5 w-5" />
+              </span>
+              <span className="text-center text-[11px] font-semibold leading-tight text-[#51606c] group-hover:text-[#007db6]">
+                {a.label}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Treasury alert */}
+      <button
+        type="button"
+        onClick={() => onSelectAccount("business-checking")}
+        className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3ddb0] bg-[#fff9ec] px-5 py-3.5 text-left transition-colors hover:border-[#e0a400]"
+      >
+        <span className="flex items-center gap-3 text-[13px] text-[#12242f]">
+          <AlertTriangleIcon className="h-5 w-5 shrink-0 text-[#d98e00]" />
+          <span>
+            <strong className="font-bold">Business Checking:</strong> 2 Positive Pay exceptions and 2 wire approvals need your review before the 2:00 PM PT cutoff.
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6]">
+          Review now <ArrowRight className="h-4 w-4" />
+        </span>
+      </button>
+
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setRailOpen(!railOpen)}
+          aria-pressed={railOpen}
+          className="rounded-full border border-[#cdd7de] bg-white px-3.5 py-1.5 text-[11.5px] font-bold text-[#51606c] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+        >
+          {railOpen ? "Hide insights panel" : "Show insights panel"}
+        </button>
+      </div>
+
+      <div className={`grid gap-6 ${railOpen ? "xl:grid-cols-[1.6fr_1fr]" : ""}`}>
+        {/* Account groups */}
+        <div className="space-y-5">
+          {groups.map((group, gi) => (
+            <section key={group.title} className="anim-fade-up overflow-hidden rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]" style={{ animationDelay: `${gi * 80}ms` }}>
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef1f4] px-5 py-3.5 sm:px-6">
+                <div className="flex items-center gap-3">
+                  {group.pictogram && (
+                    <img src={group.pictogram} alt="" className="h-7 w-auto object-contain" />
+                  )}
+                  <h2 className="font-display text-[15px] font-bold text-[#12242f]">{group.title}</h2>
+                  {group.badge && (
+                    <span className="rounded-full bg-[#fff1e6] px-2.5 py-0.5 text-[10.5px] font-bold text-[#b45309]">
+                      {group.badge}
+                    </span>
+                  )}
+                </div>
+                {group.total !== undefined && (
+                  <p className="text-[12px] font-semibold text-[#7a8894]">
+                    {group.totalLabel}{" "}
+                    <span className="ml-1 font-display text-[15px] font-bold tabular-nums text-[#12242f]">
+                      {formatCurrency(group.total)}
+                    </span>
+                  </p>
+                )}
+              </header>
+              <ul className="divide-y divide-[#f0f3f6]">
+                {group.accounts.map((acc) => {
+                  const svgSrc = accountRealSvg(acc.id);
+                  const metric = rowMetric(acc);
+                  return (
+                    <li key={acc.id}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectAccount(acc.id)}
+                        className="group flex w-full items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-[#f2f8fc] sm:px-6"
+                      >
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f0f6fa] p-2 transition-colors group-hover:bg-[#e1eff8]">
+                          <img src={svgSrc} alt="" className="h-full w-full object-contain" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-bold text-[#12242f] group-hover:text-[#007db6]">
+                            {acc.name}
+                          </span>
+                          <span className="mt-0.5 block text-[11.5px] text-[#7a8894]">
+                            {acc.mask}
+                            {acc.apy ? ` · ${acc.apy.toFixed(2)}% APY*` : acc.apr ? ` · ${acc.apr}% APR` : ""}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <span className="block font-display text-[15.5px] font-bold tabular-nums text-[#12242f]">
+                            {formatCurrency(metric.value)}
+                          </span>
+                          <span className="block text-[10.5px] font-medium text-[#7a8894]">{metric.label}</span>
+                        </span>
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[#c3cdd4] transition-all group-hover:translate-x-0.5 group-hover:text-[#007db6]" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
+
+        {/* Right rail */}
+        <div className={`space-y-5 ${railOpen ? "" : "hidden"}`}>
+          {/* Banker message */}
+          <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-[15px] font-bold text-[#12242f]">Messages</h2>
+              <span className="rounded-full bg-[#007db6] px-2 py-0.5 text-[10px] font-bold text-white">1 new</span>
+            </div>
+            <div className="mt-3 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b3450] font-display text-[12px] font-bold text-white">
+                EM
+              </span>
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-bold text-[#12242f]">Elena Morales</p>
+                <p className="text-[10.5px] text-[#7a8894]">VP, Commercial Relationship Manager · Feb 25</p>
+                <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-relaxed text-[#51606c]">
+                  Done — sweep is active and Rachel's draft limit request is with our treasury team. I also flagged two Positive Pay exceptions…
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenMessages}
+              className="mt-4 w-full rounded-full border border-[#007db6] py-2.5 text-[12px] font-bold text-[#007db6] transition-colors hover:bg-[#007db6] hover:text-white"
+            >
+              Open conversation
+            </button>
+          </section>
+
+          {/* Spending snapshot */}
+          <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-[15px] font-bold text-[#12242f]">Personal spending</h2>
+              <span className="text-[11px] font-semibold text-[#7a8894]">This cycle</span>
+            </div>
+            <div className="anim-bar-x mt-4 flex h-3 w-full overflow-hidden rounded-full bg-[#eef2f5]">
+              {spending.map(([cat, val], i) => (
+                <span key={cat} style={{ width: `${(val / spendTotal) * 100}%`, backgroundColor: spendColors[i] }} title={cat} />
+              ))}
+            </div>
+            <ul className="mt-4 space-y-2.5">
+              {spending.map(([cat, val], i) => (
+                <li key={cat} className="flex items-center justify-between text-[12.5px]">
+                  <span className="flex items-center gap-2 font-semibold text-[#12242f]">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: spendColors[i] }} />
+                    {cat}
+                  </span>
+                  <span className="font-bold tabular-nums text-[#3c4c58]">{formatCurrency(val)}</span>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => onSelectAccount("checking")}
+              className="mt-4 inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6] hover:underline"
+            >
+              View checking activity <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </section>
+
+          {/* Alerts */}
+          <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+            <h2 className="font-display text-[15px] font-bold text-[#12242f]">Alerts</h2>
+            <ul className="mt-3 divide-y divide-[#f0f3f6]">
+              {[
+                { text: "12-Month CD matures Aug 15 — review instructions", target: "cd" as DashboardSection },
+                { text: "BancEdge® rewards: 148,920 pts available", target: "business-card" as DashboardSection },
+                { text: "Mortgage AutoPay drafts Mar 20 ($3,250.00)", target: "mortgage" as DashboardSection },
+              ].map((a) => (
+                <li key={a.text}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectAccount(a.target)}
+                    className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:text-[#007db6]"
+                  >
+                    {a.text}
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#c3cdd4]" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

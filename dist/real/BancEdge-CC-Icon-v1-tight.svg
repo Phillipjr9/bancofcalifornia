@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_2" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 45 245 160">
+  <!-- Generator: Adobe Illustrator 29.4.0, SVG Export Plug-In . SVG Version: 2.1.0 Build 152)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: #007db6;
+      }
+
+      .st1 {
+        stroke: #007db6;
+      }
+
+      .st1, .st2 {
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 2px;
+      }
+
+      .st2 {
+        stroke: #5b6770;
+      }
+    </style>
+  </defs>
+  <g id="Icons">
+    <g>
+      <path class="st2" d="M206.81,183.67h-17.85c-7.15,0-12.92-5.79-12.92-12.92h0c0-7.15,5.79-12.92,12.92-12.92h17.85c7.15,0,12.92,5.79,12.92,12.92h0c0,7.15-5.79,12.92-12.92,12.92h0Z"/>
+      <path class="st1" d="M33.19,181.95h-12.47c-9.8,0-17.72-7.94-17.72-17.72v-97.51c0-9.8,7.94-17.72,17.72-17.72h167.15c9.8,0,17.72,7.94,17.72,17.72"/>
+      <rect class="st0" x="3" y="82.31" width="31.64" height="30.28"/>
+      <g>
+        <line class="st2" x1="52.66" y1="163.13" x2="104.62" y2="163.13"/>
+        <line class="st2" x1="52.66" y1="178.38" x2="84.16" y2="178.38"/>
+        <line class="st2" x1="93.82" y1="178.38" x2="142.16" y2="178.38"/>
+      </g>
+      <rect class="st2" x="34.64" y="68.05" width="202.59" height="132.94" rx="10.49" ry="10.49"/>
+    </g>
+  </g>
+</svg>

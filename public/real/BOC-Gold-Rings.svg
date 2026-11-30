@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45.7 45.6">
+  <defs>
+    <linearGradient id="boc_g1" gradientUnits="userSpaceOnUse" x1="23.9117" y1="22.7735" x2="46.3868" y2="22.7735">
+      <stop offset="0.2" stop-color="#CDB36B"/>
+      <stop offset="0.5" stop-color="#FCE8C3"/>
+      <stop offset="0.85" stop-color="#CDB36B"/>
+    </linearGradient>
+    <linearGradient id="boc_g2" gradientUnits="userSpaceOnUse" x1="-0.6899" y1="22.7735" x2="21.7853" y2="22.7735">
+      <stop offset="0.15" stop-color="#CDB36B"/>
+      <stop offset="0.5" stop-color="#FCE8C3"/>
+      <stop offset="0.8" stop-color="#CDB36B"/>
+    </linearGradient>
+    <linearGradient id="boc_g3" gradientUnits="userSpaceOnUse" x1="11.4236" y1="47.0386" x2="11.4236" y2="-1.4963">
+      <stop offset="0.25" stop-color="#7F6419"/>
+      <stop offset="0.5" stop-color="#ECDBB2"/>
+      <stop offset="0.75" stop-color="#7F6419"/>
+    </linearGradient>
+    <linearGradient id="boc_g4" gradientUnits="userSpaceOnUse" x1="34.2705" y1="47.0386" x2="34.2705" y2="-1.4963">
+      <stop offset="0.25" stop-color="#7F6419"/>
+      <stop offset="0.5" stop-color="#ECDBB2"/>
+      <stop offset="0.75" stop-color="#7F6419"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <path fill="url(#boc_g1)" d="M45.7,22.8c0-12-9.3-21.9-21.1-22.8v7c10.8,0.7,14,7.5,14,15.8c0,8.3-3.2,15.1-14,15.8v7C36.4,44.7,45.7,34.8,45.7,22.8z"/>
+    <path fill="url(#boc_g2)" d="M7.1,22.8c0-8.3,3.2-15.1,14-15.8V0C9.3,0.9,0,10.7,0,22.8c0,12,9.3,21.9,21.1,22.8v-7C10.3,37.9,7.1,31.1,7.1,22.8z"/>
+    <path fill="url(#boc_g3)" d="M1.8,22.8c0,8.3,8.5,15.1,19.3,15.8l0,0c-7.9-0.9-14-7.6-14-15.8c0-8.1,6.1-14.9,14-15.8l0,0C10.3,7.7,1.8,14.5,1.8,22.8z"/>
+    <path fill="url(#boc_g4)" d="M38.6,22.8c0,8.1-6.1,14.9-14,15.8l0,0c10.8-0.7,19.3-7.5,19.3-15.8c0-8.3-8.5-15.1-19.3-15.8l0,0C32.5,7.9,38.6,14.6,38.6,22.8z"/>
+  </g>
+</svg>

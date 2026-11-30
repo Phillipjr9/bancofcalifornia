@@ -1,0 +1,769 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DemoBanner } from "../components/auth/AuthChrome";
+import { BillPayView } from "../components/dashboard/BillPayView";
+import { BusinessCardView } from "../components/dashboard/BusinessCardView";
+import { BusinessCheckingView } from "../components/dashboard/BusinessCheckingView";
+import { BusinessCreditView } from "../components/dashboard/BusinessCreditView";
+import { BusinessSavingsView } from "../components/dashboard/BusinessSavingsView";
+import { CommercialLoanView } from "../components/dashboard/CommercialLoanView";
+import {
+  AwardIcon,
+  BellRingIcon,
+  ClockIcon,
+  FileTextIcon,
+  GridIcon,
+  HomeLoanIcon,
+  LandmarkIcon,
+  LogOutIcon,
+  RefreshIcon,
+  SettingsGearIcon,
+  TransferIcon,
+  UploadIcon,
+} from "../components/dashboard/DashboardIcons";
+import { MessagesDrawer } from "../components/dashboard/MessagesDrawer";
+import { MobileApp } from "../components/dashboard/mobile/MobileApp";
+import { OverviewView } from "../components/dashboard/OverviewView";
+import { PersonalCdView } from "../components/dashboard/PersonalCdView";
+import { PersonalCheckingView } from "../components/dashboard/PersonalCheckingView";
+import { PersonalMortgageView } from "../components/dashboard/PersonalMortgageView";
+import { PersonalSavingsView } from "../components/dashboard/PersonalSavingsView";
+import { SecuritySettingsView } from "../components/dashboard/SecuritySettingsView";
+import {
+  TransferModal,
+  type ActionModalKind,
+  type TransferPayload,
+} from "../components/dashboard/TransferModal";
+import {
+  BuildingIcon,
+  CardIcon,
+  ChatIcon,
+  CloseIcon,
+  EqualHousingMark,
+  MenuIcon,
+  PiggyIcon,
+  SearchIcon,
+  ShieldIcon,
+} from "../components/icons";
+import {
+  formatCurrency,
+  INITIAL_ACCOUNTS,
+  INITIAL_TRANSACTIONS,
+  type AccountRecord,
+  type TransactionItem,
+} from "../data/dashboardData";
+import { dashboardHref, navigate, type AccountId, type DashboardSection } from "../lib/router";
+
+const NOTIFICATIONS = [
+  {
+    id: "n1",
+    title: "Positive Pay: 2 check exceptions",
+    desc: "Business Checking •••• 9340 · review before 2:00 PM PT",
+    target: "business-checking" as DashboardSection,
+    urgent: true,
+  },
+  {
+    id: "n2",
+    title: "Wire pending dual approval ($28,400)",
+    desc: "Initiated by David Chen · Central Valley Growers Co-op",
+    target: "business-checking" as DashboardSection,
+    urgent: true,
+  },
+  {
+    id: "n3",
+    title: "BancEdge® rewards available",
+    desc: "148,920 pts ≈ $1,489.20 statement credit",
+    target: "business-card" as DashboardSection,
+    urgent: false,
+  },
+  {
+    id: "n4",
+    title: "12-Month CD matures Aug 15, 2026",
+    desc: "4.10% APY* · confirm maturity instructions",
+    target: "cd" as DashboardSection,
+    urgent: false,
+  },
+];
+
+function accountIcon(id: AccountId, cls = "h-4 w-4") {
+  switch (id) {
+    case "checking":
+      return <CardIcon className={cls} />;
+    case "savings":
+      return <PiggyIcon className={cls} />;
+    case "cd":
+      return <ClockIcon className={cls} />;
+    case "mortgage":
+      return <HomeLoanIcon className={cls} />;
+    case "business-checking":
+      return <BuildingIcon className={cls} />;
+    case "business-savings":
+      return <ShieldIcon className={cls} />;
+    case "business-card":
+      return <AwardIcon className={cls} />;
+    case "business-credit":
+      return <LandmarkIcon className={cls} />;
+    case "commercial-loan":
+      return <BuildingIcon className={cls} />;
+  }
+}
+
+const ACCOUNTS_KEY = "boc-demo-accounts-v1";
+const TRANSACTIONS_KEY = "boc-demo-transactions-v1";
+
+function loadStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as T;
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function Dashboard({ section }: { section: DashboardSection }) {
+  const [accounts, setAccounts] = useState<AccountRecord[]>(() =>
+    loadStored(ACCOUNTS_KEY, INITIAL_ACCOUNTS),
+  );
+  const [transactions, setTransactions] = useState<TransactionItem[]>(() =>
+    loadStored(TRANSACTIONS_KEY, INITIAL_TRANSACTIONS),
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [accounts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(transactions));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [transactions]);
+
+  const resetDemoData = () => {
+    try {
+      localStorage.removeItem(ACCOUNTS_KEY);
+      localStorage.removeItem(TRANSACTIONS_KEY);
+    } catch {
+      /* ignore */
+    }
+    setAccounts(INITIAL_ACCOUNTS);
+    setTransactions(INITIAL_TRANSACTIONS);
+    setProfileOpen(false);
+  };
+  const [modal, setModal] = useState<ActionModalKind>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [mobilePreview, setMobilePreview] = useState(false);
+  const [search, setSearch] = useState("");
+  const [searchFocus, setSearchFocus] = useState(false);
+  const searchBlurTimer = useRef<number | null>(null);
+
+  const selectSection = (next: DashboardSection) => {
+    setMobileNavOpen(false);
+    setNotifOpen(false);
+    setProfileOpen(false);
+    setSearch("");
+    navigate(dashboardHref(next));
+  };
+
+  const executeTransfer = (payload: TransferPayload) => {
+    const today = "Feb 26, 2026";
+    const ref = `BOC-${Math.floor(100000 + Math.random() * 900000)}`;
+    const newTxs: TransactionItem[] = [];
+
+    setAccounts((prev) =>
+      prev.map((acc) => {
+        if (payload.fromId === "business-credit" && acc.id === "business-credit") {
+          return { ...acc, balance: acc.balance + payload.amount, available: Math.max(0, acc.available - payload.amount) };
+        }
+        if (payload.toId === acc.id && acc.kind === "credit") {
+          const nextBal = Math.max(0, acc.balance - payload.amount);
+          return { ...acc, balance: nextBal, available: Math.max(0, (acc.creditLimit ?? 75000) - nextBal) };
+        }
+        if (payload.toId === acc.id && acc.kind === "loan") {
+          const nextPrincipal = Math.max(0, acc.balance - payload.amount);
+          return { ...acc, balance: nextPrincipal, available: (acc.originalPrincipal ?? acc.balance) - nextPrincipal };
+        }
+        if (payload.fromId === acc.id && acc.kind === "deposit") {
+          return { ...acc, balance: acc.balance - payload.amount, available: acc.available - payload.amount };
+        }
+        if (payload.toId === acc.id && acc.kind === "deposit") {
+          return { ...acc, balance: acc.balance + payload.amount, available: acc.available + payload.amount };
+        }
+        return acc;
+      }),
+    );
+
+    if (payload.fromId !== "external") {
+      newTxs.push({
+        id: `tx-live-out-${Date.now()}`,
+        accountId: payload.fromId,
+        date: today,
+        merchant: payload.merchantLabel,
+        category: payload.method === "Credit Draw" ? "Credit Draw" : "Transfer / Payment",
+        method: payload.method,
+        amount: -payload.amount,
+        status: "Posted",
+        reference: ref,
+        memo: payload.memo,
+      });
+    }
+    if (payload.toId !== "external") {
+      newTxs.push({
+        id: `tx-live-in-${Date.now() + 1}`,
+        accountId: payload.toId,
+        date: today,
+        merchant: payload.merchantLabel,
+        category:
+          payload.method === "Reward Credit" ? "Rewards Redemption" : payload.method === "Payment" ? "Payment / Paydown" : "Deposit / Transfer",
+        method: payload.method,
+        amount: payload.amount,
+        status: "Posted",
+        reference: ref,
+        memo: payload.memo,
+      });
+    }
+    setTransactions((prev) => [...newTxs, ...prev]);
+  };
+
+  const personalAccounts = accounts.filter((a) => a.group === "personal");
+  const businessAccounts = accounts.filter((a) => a.group === "business");
+  const getAccount = (id: AccountId) => accounts.find((a) => a.id === id) ?? accounts[0];
+  const getTransactions = (id: AccountId) => transactions.filter((t) => t.accountId === id);
+
+  const sidebarValue = (acc: AccountRecord) =>
+    acc.kind === "loan" || acc.id === "business-card" ? acc.balance : acc.available;
+
+  /* Global search across accounts + transactions */
+  const searchResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q.length < 2) return null;
+    const acctHits = accounts.filter(
+      (a) => a.name.toLowerCase().includes(q) || a.mask.replace(/\D/g, "").includes(q.replace(/\D/g, "") || "x"),
+    );
+    const txHits = transactions
+      .filter((t) => t.merchant.toLowerCase().includes(q) || t.category.toLowerCase().includes(q))
+      .slice(0, 6);
+    return { acctHits, txHits };
+  }, [search, accounts, transactions]);
+
+  const navRow = (acc: AccountRecord) => {
+    const active = section === acc.id;
+    return (
+      <button
+        key={acc.id}
+        type="button"
+        onClick={() => selectSection(acc.id)}
+        className={`group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
+          active ? "bg-[#eaf5fb] text-[#0b5e86]" : "text-[#3c4c58] hover:bg-[#f2f5f8]"
+        }`}
+      >
+        {active && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#007db6]" aria-hidden />}
+        <span className={active ? "text-[#007db6]" : "text-[#7a8894] group-hover:text-[#007db6]"}>
+          {accountIcon(acc.id)}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={`block truncate text-[12.5px] font-bold ${active ? "text-[#0b5e86]" : "text-[#12242f]"}`}>
+            {acc.shortName}
+          </span>
+          <span className="block text-[10.5px] text-[#8a97a1]">{acc.mask}</span>
+        </span>
+        <span className={`shrink-0 text-[11px] font-bold tabular-nums ${active ? "text-[#0b5e86]" : "text-[#51606c]"}`}>
+          {formatCurrency(sidebarValue(acc))}
+        </span>
+        {acc.id === "business-checking" && (
+          <span className="absolute -left-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#e2711d] px-1 text-[9px] font-bold text-white">
+            4
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const sidebar = (
+    <div className="flex h-full flex-col bg-white">
+      <div className="flex items-center gap-3 border-b border-[#eef1f4] px-4 py-4">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b3450] font-display text-[13px] font-bold text-white">
+          MS
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-bold text-[#12242f]">Marina Solano</p>
+          <p className="truncate text-[10.5px] text-[#7a8894]">Personal + Golden Coast Provisions</p>
+        </div>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Online banking">
+        <button
+          type="button"
+          onClick={() => selectSection("overview")}
+          className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-bold transition-colors ${
+            section === "overview" ? "bg-[#eaf5fb] text-[#0b5e86]" : "text-[#12242f] hover:bg-[#f2f5f8]"
+          }`}
+        >
+          {section === "overview" && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#007db6]" />}
+          <GridIcon className={`h-4 w-4 ${section === "overview" ? "text-[#007db6]" : "text-[#7a8894]"}`} />
+          Dashboard
+        </button>
+
+        <p className="mb-1 mt-5 px-3 text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a97a1]">Personal</p>
+        <div className="space-y-0.5">{personalAccounts.map(navRow)}</div>
+
+        <p className="mb-1 mt-5 px-3 text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a97a1]">Business</p>
+        <div className="space-y-0.5">{businessAccounts.map(navRow)}</div>
+
+        <p className="mb-1 mt-5 px-3 text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a97a1]">Move money</p>
+        <div className="space-y-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setModal({ kind: "transfer" });
+            }}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
+          >
+            <TransferIcon className="h-4 w-4 text-[#7a8894]" /> Transfer
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setModal({ kind: "deposit", accountId: "checking" });
+            }}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
+          >
+            <UploadIcon className="h-4 w-4 text-[#7a8894]" /> Deposit a check
+          </button>
+          <button
+            type="button"
+            onClick={() => selectSection("payments")}
+            className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold transition-colors ${
+              section === "payments" ? "bg-[#eaf5fb] font-bold text-[#0b5e86]" : "text-[#3c4c58] hover:bg-[#f2f5f8] hover:text-[#007db6]"
+            }`}
+          >
+            {section === "payments" && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#007db6]" />}
+            <FileTextIcon className={`h-4 w-4 ${section === "payments" ? "text-[#007db6]" : "text-[#7a8894]"}`} />
+            Bill Pay
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setMessagesOpen(true);
+            }}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
+          >
+            <ChatIcon className="h-4 w-4 text-[#7a8894]" /> Messages
+            <span className="ml-auto rounded-full bg-[#007db6] px-1.5 py-0.5 text-[9.5px] font-bold text-white">1</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectSection("settings")}
+            className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold transition-colors ${
+              section === "settings" ? "bg-[#eaf5fb] font-bold text-[#0b5e86]" : "text-[#3c4c58] hover:bg-[#f2f5f8] hover:text-[#007db6]"
+            }`}
+          >
+            {section === "settings" && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#007db6]" />}
+            <SettingsGearIcon className={`h-4 w-4 ${section === "settings" ? "text-[#007db6]" : "text-[#7a8894]"}`} />
+            Settings & security
+          </button>
+        </div>
+      </nav>
+
+      <div className="border-t border-[#eef1f4] p-4">
+        <p className="text-[10.5px] text-[#8a97a1]">Last sign-in: today 8:42 AM · Irvine, CA</p>
+        <div className="mt-2.5 flex items-center justify-between">
+          <a href="#" className="text-[11px] font-bold text-[#007db6] hover:underline">
+            ← Public site
+          </a>
+          <a
+            href="#/signin"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd7de] px-3 py-1.5 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+          >
+            <LogOutIcon className="h-3 w-3" /> Sign out
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="banking-app flex min-h-screen flex-col text-[#12242f]">
+      <DemoBanner />
+
+      {/* Mobile app (below lg) */}
+      <div className="lg:hidden">
+        <MobileApp
+          section={section}
+          accounts={accounts}
+          transactions={transactions}
+          onOpenModal={setModal}
+          onOpenMessages={() => setMessagesOpen(true)}
+          onExecuteTransfer={executeTransfer}
+          onSignOut={() => navigate("#/signin")}
+        />
+      </div>
+
+      {/* Desktop app (lg and up) */}
+      <div className="hidden lg:flex lg:min-h-screen lg:flex-col">
+      {/* Top app bar */}
+      <header className="sticky top-0 z-40 border-b border-[#e2e7ec] bg-white">
+        <div className="mx-auto flex h-[62px] max-w-[1560px] items-center gap-3 px-4 sm:px-5">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            aria-label="Toggle navigation"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] lg:hidden"
+          >
+            {mobileNavOpen ? <CloseIcon className="h-5 w-5" /> : <MenuIcon className="h-5 w-5" />}
+          </button>
+
+          <a href="#" aria-label="Banc of California home" className="flex shrink-0 items-center">
+            <img src="/boc-logo-dark.svg" alt="Banc of California" className="h-8 w-auto sm:h-9" />
+          </a>
+
+          {/* Global search */}
+          <div className="relative mx-auto hidden w-full max-w-md md:block">
+            <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8a97a1]" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onFocus={() => {
+                if (searchBlurTimer.current) window.clearTimeout(searchBlurTimer.current);
+                setSearchFocus(true);
+              }}
+              onBlur={() => {
+                searchBlurTimer.current = window.setTimeout(() => setSearchFocus(false), 160);
+              }}
+              placeholder="Search accounts & transactions"
+              className="h-10 w-full rounded-full border border-[#d5dde3] bg-[#f4f6f8] pl-10 pr-4 text-[13px] outline-none transition-colors placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:bg-white focus:ring-2 focus:ring-[#007db6]/15"
+            />
+            {searchFocus && searchResults && (
+              <div className="boc-pop absolute left-0 right-0 top-full mt-2 max-h-96 overflow-y-auto rounded-xl border border-[#e2e7ec] bg-white py-2 shadow-2xl">
+                {searchResults.acctHits.length === 0 && searchResults.txHits.length === 0 && (
+                  <p className="px-4 py-3 text-[12.5px] text-[#7a8894]">No matches for “{search}”.</p>
+                )}
+                {searchResults.acctHits.length > 0 && (
+                  <>
+                    <p className="px-4 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#8a97a1]">Accounts</p>
+                    {searchResults.acctHits.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selectSection(a.id)}
+                        className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-[#f2f8fc]"
+                      >
+                        <span className="text-[#007db6]">{accountIcon(a.id)}</span>
+                        <span className="flex-1 text-[12.5px] font-semibold text-[#12242f]">{a.name}</span>
+                        <span className="text-[11.5px] font-bold tabular-nums text-[#51606c]">{formatCurrency(sidebarValue(a))}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {searchResults.txHits.length > 0 && (
+                  <>
+                    <p className="px-4 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#8a97a1]">Transactions</p>
+                    {searchResults.txHits.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selectSection(t.accountId)}
+                        className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-[#f2f8fc]"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12.5px] font-semibold text-[#12242f]">{t.merchant}</span>
+                          <span className="text-[10.5px] text-[#8a97a1]">
+                            {t.date} · {accounts.find((a) => a.id === t.accountId)?.shortName}
+                          </span>
+                        </span>
+                        <span className={`text-[12px] font-bold tabular-nums ${t.amount >= 0 ? "text-[#1e7b45]" : "text-[#12242f]"}`}>
+                          {formatCurrency(t.amount, true)}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2 md:ml-0">
+            <button
+              type="button"
+              onClick={() => setMobilePreview(!mobilePreview)}
+              className={`hidden items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11.5px] font-bold transition-all lg:inline-flex ${
+                mobilePreview
+                  ? "border-[#092238] bg-[#092238] text-white shadow-xs"
+                  : "border-[#cfd8de] bg-[#f4f6f8] text-[#0d1f33] hover:border-[#007db6] hover:text-[#007db6]"
+              }`}
+            >
+              <CardIcon className="h-3.5 w-3.5" />
+              <span>{mobilePreview ? "Exit Mobile App View" : "Mobile App View"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMessagesOpen(true)}
+              aria-label="Messages, 1 unread"
+              className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
+            >
+              <ChatIcon className="h-5 w-5" />
+              <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#007db6] px-1 text-[9px] font-bold text-white">1</span>
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const opening = !notifOpen;
+                  setNotifOpen(opening);
+                  setProfileOpen(false);
+                  if (opening) {
+                    setReadNotifIds(NOTIFICATIONS.map((n) => n.id));
+                  }
+                }}
+                aria-label={`Alerts, ${NOTIFICATIONS.filter((n) => !readNotifIds.includes(n.id)).length} unread`}
+                className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
+              >
+                <BellRingIcon className="h-5 w-5" />
+                {NOTIFICATIONS.some((n) => !readNotifIds.includes(n.id)) && (
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#e2711d]" />
+                )}
+              </button>
+              {notifOpen && (
+                <div className="boc-pop absolute right-0 top-full mt-2 w-80 rounded-xl border border-[#e2e7ec] bg-white py-1 shadow-2xl">
+                  <p className="border-b border-[#eef1f4] px-4 py-2.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#51606c]">
+                    Alerts ({NOTIFICATIONS.length})
+                  </p>
+                  {NOTIFICATIONS.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => selectSection(n.target)}
+                      className="block w-full px-4 py-3 text-left transition-colors hover:bg-[#f2f8fc]"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${n.urgent ? "bg-[#e2711d]" : "bg-[#007db6]"}`} />
+                        <span className="text-[12.5px] font-bold text-[#12242f]">{n.title}</span>
+                      </span>
+                      <span className="mt-0.5 block pl-4 text-[11px] text-[#7a8894]">{n.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(!profileOpen);
+                  setNotifOpen(false);
+                }}
+                className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2.5 transition-colors hover:bg-[#f2f5f8]"
+                aria-label="Profile menu"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0b3450] font-display text-[11px] font-bold text-white">MS</span>
+                <span className="hidden text-left sm:block">
+                  <span className="block text-[12px] font-bold leading-tight text-[#12242f]">Marina Solano</span>
+                  <span className="block text-[10px] leading-tight text-[#8a97a1]">Online Banking</span>
+                </span>
+              </button>
+              {profileOpen && (
+                <div className="boc-pop absolute right-0 top-full mt-2 w-56 rounded-xl border border-[#e2e7ec] bg-white py-1.5 shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("settings")}
+                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f8fc] hover:text-[#007db6]"
+                  >
+                    <SettingsGearIcon className="h-4 w-4" /> Settings & security
+                  </button>
+                  <a
+                    href="#/admin"
+                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f8fc] hover:text-[#007db6]"
+                  >
+                    <GridIcon className="h-4 w-4" /> Admin console
+                    <span className="ml-auto rounded-full bg-[#fff6dc] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#9b6d00]">
+                      Staff
+                    </span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={resetDemoData}
+                    className="flex w-full items-center gap-2.5 border-t border-[#eef1f4] px-4 py-2.5 text-left text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f8fc] hover:text-[#b3261e]"
+                  >
+                    <RefreshIcon className="h-4 w-4" /> Reset account data
+                  </button>
+                  <a href="#/locations" className="flex w-full items-center gap-2.5 px-4 py-2.5 text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f8fc] hover:text-[#007db6]">
+                    <BuildingIcon className="h-4 w-4" /> Locations & hours
+                  </a>
+                  <a href="#/signin" className="flex w-full items-center gap-2.5 border-t border-[#eef1f4] px-4 py-2.5 text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f8fc] hover:text-[#007db6]">
+                    <LogOutIcon className="h-4 w-4" /> Sign out
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto flex w-full max-w-[1560px] flex-1">
+        {/* Desktop sidebar */}
+        <aside className="hidden w-[276px] shrink-0 border-r border-[#e2e7ec] lg:block">
+          <div className="sticky top-[62px] h-[calc(100vh-62px)]">{sidebar}</div>
+        </aside>
+
+        {/* Mobile drawer */}
+        {mobileNavOpen && (
+          <div className="fixed inset-0 z-50 flex bg-[#0c1c26]/45 lg:hidden" onClick={() => setMobileNavOpen(false)}>
+            <div className="boc-drawer h-full w-[290px] shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              {sidebar}
+            </div>
+          </div>
+        )}
+
+        <main className="min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-8 lg:pt-6">
+          {mobilePreview ? (
+            <div className="mx-auto flex flex-col items-center py-2">
+              <div className="mb-4 flex items-center gap-3">
+                <span className="rounded-full bg-[#092238] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+                  Interactive Mobile App
+                </span>
+                <span className="text-xs font-medium text-[#5b6770]">
+                  Your Account · Corporate Card 6954 & All 9 Accounts
+                </span>
+              </div>
+
+              {/* Realistic iPhone Mockup Frame matching the screenshot */}
+              <div className="relative w-[392px] overflow-hidden rounded-[48px] border-[11px] border-[#141a24] bg-white shadow-[0_32px_80px_-20px_rgba(9,34,56,0.45)] ring-2 ring-[#323b4a]">
+                {/* iOS Status Bar + Notch */}
+                <div className="relative flex h-11 items-center justify-between bg-white px-7 pt-1 text-[13px] font-bold text-[#0d1f33]">
+                  <span>09:47</span>
+                  <div
+                    className="absolute left-1/2 top-0 h-6 w-36 -translate-x-1/2 rounded-b-2xl bg-[#141a24]"
+                    aria-hidden
+                  />
+                  <div className="flex items-center gap-1.5 text-[#0d1f33]">
+                    {/* Signal bars */}
+                    <svg viewBox="0 0 18 12" className="h-3 w-4 fill-current" aria-hidden>
+                      <rect x="1" y="8" width="2.5" height="3.5" rx="0.6" />
+                      <rect x="5" y="6" width="2.5" height="5.5" rx="0.6" />
+                      <rect x="9" y="3.5" width="2.5" height="8" rx="0.6" />
+                      <rect x="13" y="1" width="2.5" height="10.5" rx="0.6" />
+                    </svg>
+                    {/* Wi-Fi */}
+                    <svg viewBox="0 0 16 12" className="h-3 w-3.5 fill-current" aria-hidden>
+                      <path d="M8 9.2a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Zm-3.1-1.9a4.7 4.7 0 0 1 6.2 0l1.1-1.2a6.4 6.4 0 0 0-8.4 0l1.1 1.2Zm-2.5-2.6a8.3 8.3 0 0 1 11.2 0l1.1-1.2a10 10 0 0 0-13.4 0l1.1 1.2Z" />
+                    </svg>
+                    {/* Battery */}
+                    <span className="inline-flex h-3 w-6 items-center rounded-[3px] border border-[#0d1f33] p-0.5">
+                      <span className="h-full w-4 rounded-[1px] bg-[#0d1f33]" />
+                    </span>
+                  </div>
+                </div>
+
+                <div className="max-h-[760px] overflow-y-auto">
+                  <MobileApp
+                    section={section}
+                    accounts={accounts}
+                    transactions={transactions}
+                    onOpenModal={setModal}
+                    onOpenMessages={() => setMessagesOpen(true)}
+                    onExecuteTransfer={executeTransfer}
+                    onSignOut={() => navigate("#/signin")}
+                    embeddedInFrame
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div key={section} className="anim-fade">
+          {section === "overview" && (
+            <OverviewView
+              accounts={accounts}
+              transactions={transactions}
+              onSelectAccount={selectSection}
+              onOpenModal={setModal}
+              onOpenMessages={() => setMessagesOpen(true)}
+            />
+          )}
+          {section === "checking" && (
+            <PersonalCheckingView account={getAccount("checking")} transactions={getTransactions("checking")} onOpenModal={setModal} />
+          )}
+          {section === "savings" && (
+            <PersonalSavingsView account={getAccount("savings")} transactions={getTransactions("savings")} onOpenModal={setModal} />
+          )}
+          {section === "cd" && <PersonalCdView account={getAccount("cd")} transactions={getTransactions("cd")} />}
+          {section === "mortgage" && (
+            <PersonalMortgageView account={getAccount("mortgage")} transactions={getTransactions("mortgage")} onOpenModal={setModal} />
+          )}
+          {section === "business-checking" && (
+            <BusinessCheckingView
+              account={getAccount("business-checking")}
+              transactions={getTransactions("business-checking")}
+              onOpenModal={setModal}
+              onExecuteTransfer={executeTransfer}
+            />
+          )}
+          {section === "business-savings" && (
+            <BusinessSavingsView account={getAccount("business-savings")} transactions={getTransactions("business-savings")} onOpenModal={setModal} />
+          )}
+          {section === "business-card" && (
+            <BusinessCardView
+              account={getAccount("business-card")}
+              transactions={getTransactions("business-card")}
+              onOpenModal={setModal}
+              onExecuteTransfer={executeTransfer}
+            />
+          )}
+          {section === "business-credit" && (
+            <BusinessCreditView account={getAccount("business-credit")} transactions={getTransactions("business-credit")} onOpenModal={setModal} />
+          )}
+          {section === "commercial-loan" && (
+            <CommercialLoanView account={getAccount("commercial-loan")} transactions={getTransactions("commercial-loan")} onOpenModal={setModal} />
+          )}
+          {section === "payments" && (
+            <BillPayView accounts={accounts} transactions={transactions} onExecuteTransfer={executeTransfer} />
+          )}
+          {section === "settings" && <SecuritySettingsView />}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Compact institutional footer */}
+      <footer className="mt-auto border-t border-[#dfe5ea] bg-white">
+        <div className="mx-auto flex min-h-[56px] max-w-[1560px] flex-col items-start justify-center gap-2 px-4 text-[10.5px] sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldIcon className="h-3.5 w-3.5 text-[#007db6]" /> Member FDIC
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <EqualHousingMark className="h-5 w-5" /> Equal Housing Lender
+            </span>
+            <span>Routing 122 238 200</span>
+          </div>
+          <p className="text-[#8a97a1]">
+            © 2026 Banc of California · Online banking
+          </p>
+        </div>
+      </footer>
+
+      </div>
+
+      <MessagesDrawer open={messagesOpen} onClose={() => setMessagesOpen(false)} />
+
+      {modal && <TransferModal modal={modal} accounts={accounts} onClose={() => setModal(null)} onExecute={executeTransfer} />}
+    </div>
+  );
+}
