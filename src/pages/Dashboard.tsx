@@ -134,7 +134,7 @@ function readActiveCustomer(): ActiveCustomer {
   } catch {
     /* fallback */
   }
-  return { name: "Marina Solano" };
+  return { name: "Account Holder" };
 }
 
 function customerInitials(name: string): string {

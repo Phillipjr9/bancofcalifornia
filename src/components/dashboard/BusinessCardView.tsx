@@ -283,7 +283,7 @@ export function BusinessCardView({
             </h3>
 
             <div className="mt-4">
-              <BancCard holder="Marina Solano" last4="3091" expiry="08/29" variant="commercial" productLabel="commercial" />
+              <BancCard holder="Account Holder" last4="3091" expiry="08/29" variant="commercial" productLabel="commercial" />
             </div>
 
             {/* Category Spend Breakdown */}

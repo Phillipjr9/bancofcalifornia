@@ -956,10 +956,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   useEffect(() => {
     const onHydrated = () => {
       setCustomers(readDemoState("customers-v2", ADMIN_CUSTOMERS));
+      setApprovals(readDemoState("approvals-v2", []));
+      setExceptions(readDemoState("exceptions-v2", []));
+      setCards(readDemoState("cards-v2", []));
       setStaff(readDemoState("staff-v2", ADMIN_STAFF));
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
-      setAudit(readDemoState("audit", SEED_AUDIT));
+      setAudit(readDemoState("audit-v2", SEED_AUDIT));
     };
     window.addEventListener("boc-db-hydrated", onHydrated);
     return () => window.removeEventListener("boc-db-hydrated", onHydrated);

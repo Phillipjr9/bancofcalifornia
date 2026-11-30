@@ -121,7 +121,7 @@ export function PersonalCheckingView({
 
             {/* Visual Card — Banc of California debit card */}
             <div className="mt-4">
-              <BancCard holder="Marina Solano" last4="4821" expiry="08/29" frozen={cardFrozen} productLabel="debit" />
+              <BancCard holder="Account Holder" last4="4821" expiry="08/29" frozen={cardFrozen} productLabel="debit" />
             </div>
 
             {/* Interactive Controls */}

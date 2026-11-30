@@ -196,7 +196,19 @@ export function OverviewView({
         <div>
           <p className="text-[12px] font-semibold text-[#7a8894]">Thursday, February 26, 2026</p>
           <h1 className="mt-1 font-display text-[1.7rem] font-bold leading-tight text-[#12242f] sm:text-[2rem]">
-            Good afternoon, Marina
+            Good afternoon,{" "}
+            {(() => {
+              try {
+                const raw = window.localStorage.getItem("boc-active-customer");
+                if (raw) {
+                  const parsed = JSON.parse(raw) as { name?: string };
+                  if (parsed?.name) return parsed.name.split(" ")[0];
+                }
+              } catch {
+                /* ignore */
+              }
+              return "Account Holder";
+            })()}
           </h1>
           <p className="mt-1 text-[13px] text-[#5b6770]">
             Last sign-in: today, 8:42 AM · Irvine, CA · <span className="font-semibold text-[#1e7b45]">All accounts secure</span>

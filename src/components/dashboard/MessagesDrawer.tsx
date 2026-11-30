@@ -16,7 +16,7 @@ const SEEDED: Message[] = [
     from: "banker",
     author: "Elena Morales · Relationship Manager",
     time: "Feb 24 · 9:12 AM",
-    body: "Hi Marina — your Q1 treasury review is ready. Operating balances are averaging $272k, so I'd suggest sweeping anything above $250k into the 4.15% money market. Want me to enable the nightly sweep?",
+    body: "Hello — your Q1 treasury review is ready. Let me know if you'd like to review liquidity sweep options for your operating accounts.",
   },
   {
     id: "m2",
@@ -80,7 +80,7 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
           from: "banker",
           author: "Elena Morales · Relationship Manager",
           time: "Just now",
-          body: "Thanks, Marina — your message has been received by the commercial banking team.",
+          body: "Thank you — your message has been received by the commercial banking team.",
         },
       ]);
     }, 1400);

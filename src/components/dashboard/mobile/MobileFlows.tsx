@@ -7,6 +7,22 @@ import { UsersIcon } from "../DashboardIcons";
 import { FdicStrip, MobileBrandLockup } from "./MobileApp";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "../TransactionAnimations";
 
+function getActiveCustomerProfile(): { name: string; email: string } {
+  try {
+    const raw = window.localStorage.getItem("boc-active-customer");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { name?: string; email?: string };
+      return {
+        name: parsed?.name || "Account Holder",
+        email: parsed?.email || "account@bancofcal.com",
+      };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { name: "Account Holder", email: "account@bancofcal.com" };
+}
+
 function CameraIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -143,8 +159,8 @@ export function DepositScreen({
           rows={[
             ["Deposit to", `${account.name} (${account.mask})`],
             ["Amount", formatCurrency(parsed || 0)],
-            ["Check", "#1094 · front & back captured"],
-            ["Receipt", "marina.solano@example.com"],
+            ["Check", "Front & back captured"],
+            ["Receipt", getActiveCustomerProfile().email],
           ]}
           confirmLabel={`Confirm Deposit · ${formatCurrency(parsed || 0)}`}
           onConfirm={() => {
@@ -189,7 +205,7 @@ export function DepositScreen({
           <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Check Deposit Submitted</h2>
           <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
             {formatCurrency(parsed)} deposited to {account.name} ({account.mask}). Confirmation
-            emailed to <strong className="text-[#12242f]">marina.solano@example.com</strong>.
+            emailed to <strong className="text-[#12242f]">{getActiveCustomerProfile().email}</strong>.
           </p>
           <button
             type="button"
@@ -596,10 +612,10 @@ export function MobileTransferScreen({
   onClose: () => void;
 }) {
   const transferable = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const [fromId, setFromId] = useState<AccountId>("checking");
-  const [toId, setToId] = useState<AccountId>("savings");
-  const [sendOn, setSendOn] = useState("02/26/2026");
-  const [amount, setAmount] = useState("250.00");
+  const [fromId, setFromId] = useState<AccountId>(transferable[0]?.id ?? "checking");
+  const [toId, setToId] = useState<AccountId>(transferable[1]?.id ?? transferable[0]?.id ?? "savings");
+  const [sendOn, setSendOn] = useState(new Date().toLocaleDateString("en-US"));
+  const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("Internal transfer");
   const [frequency, setFrequency] = useState("One Time");
   const [done, setDone] = useState(false);
@@ -608,15 +624,45 @@ export function MobileTransferScreen({
 
   const fromAcc = accounts.find((a) => a.id === fromId) ?? transferable[0];
   const toAcc = accounts.find((a) => a.id === toId) ?? transferable[1];
+
+  if (transferable.length < 2 || !fromAcc || !toAcc) {
+    return (
+      <div className="boc-pop">
+        <div className="flex items-center justify-between bg-[#164b66] px-4 py-3 text-white">
+          <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-[14px] font-medium">
+            <ArrowLeftIcon className="h-4 w-4" /> Back
+          </button>
+          <span className="text-[15px] font-bold">Transfer Money</span>
+          <span className="w-12" />
+        </div>
+        <div className="px-4 py-10 text-center">
+          <div className="mx-auto max-w-xs rounded-[14px] bg-white p-6 shadow-sm ring-1 ring-[#12242f]/8">
+            <p className="text-[15px] font-bold text-[#12242f]">Internal transfers need 2 accounts</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-[#4f6472]">
+              You currently have {transferable.length} eligible deposit account{transferable.length === 1 ? "" : "s"}. Add another deposit account to transfer funds between accounts.
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-5 w-full rounded-[10px] bg-[#195876] py-2.5 text-[14px] font-semibold text-white"
+            >
+              Back to Accounts
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const parsed = Number.parseFloat(amount);
   const ready =
-    fromId !== toId && !Number.isNaN(parsed) && parsed > 0 && parsed <= fromAcc.available;
+    fromAcc.id !== toAcc.id && !Number.isNaN(parsed) && parsed > 0 && parsed <= fromAcc.available;
 
   const submit = () => {
     if (!ready) return;
     onExecuteTransfer({
-      fromId,
-      toId,
+      fromId: fromAcc.id,
+      toId: toAcc.id,
       amount: parsed,
       memo: memo.trim() || `Mobile transfer (${frequency})`,
       merchantLabel: `Transfer ${fromAcc.shortName} → ${toAcc.shortName}`,
@@ -1063,7 +1109,7 @@ export function DeliveryScreen({
   accounts: AccountRecord[];
   onClose: () => void;
 }) {
-  const [email, setEmail] = useState("marina.solano@example.com");
+  const [email, setEmail] = useState(() => getActiveCustomerProfile().email);
   const [editingEmail, setEditingEmail] = useState(false);
   const [docType, setDocType] = useState<"statements" | "tax">("statements");
   const [enableAll, setEnableAll] = useState(true);
@@ -1162,7 +1208,7 @@ export function DeliveryScreen({
         <p className="mt-6 text-[13.5px] text-[#3c4c58]">
           Portfolio:{" "}
           <strong className="font-bold text-[#12242f]">
-            MARINA SOLANO — PERSONAL &amp; COMMERCIAL (#884920)
+            {getActiveCustomerProfile().name.toUpperCase()} — PERSONAL &amp; COMMERCIAL
           </strong>
         </p>
 
