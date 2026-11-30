@@ -183,14 +183,22 @@ export type AdminStaff = {
   lastActive: string;
   status: "Online" | "Away" | "Offline";
   permissions?: string[];
+  username?: string;
+  password?: string;
+};
+
+export const SUPER_ADMIN_CREDENTIALS = {
+  username: "superadmin",
+  email: "a.mercer@bancofcal.com",
+  password: "BancAdmin2026!",
 };
 
 export const ADMIN_STAFF: AdminStaff[] = [
-  { id: "STF-01", name: "Alex Mercer", role: "System Admin", email: "a.mercer@bancofcal.example", branch: "HQ · Santa Ana", lastActive: "Now", status: "Online" },
-  { id: "STF-02", name: "Elena Morales", role: "Branch Manager", email: "e.morales@bancofcal.example", branch: "Orange County CC", lastActive: "12 min ago", status: "Online" },
-  { id: "STF-03", name: "Marcus Holloway", role: "Operations Manager", email: "m.holloway@bancofcal.example", branch: "Downtown LA", lastActive: "38 min ago", status: "Away" },
-  { id: "STF-04", name: "Dana Whitmore", role: "Compliance Officer", email: "d.whitmore@bancofcal.example", branch: "HQ · Santa Ana", lastActive: "1 hr ago", status: "Online" },
-  { id: "STF-05", name: "Sam Ortiz", role: "Support Specialist", email: "s.ortiz@bancofcal.example", branch: "Client Care Center", lastActive: "3 hrs ago", status: "Offline" },
+  { id: "STF-01", name: "Alex Mercer", role: "System Admin", email: "a.mercer@bancofcal.com", branch: "HQ · Santa Ana", lastActive: "Now", status: "Online", username: SUPER_ADMIN_CREDENTIALS.username, password: SUPER_ADMIN_CREDENTIALS.password },
+  { id: "STF-02", name: "Elena Morales", role: "Branch Manager", email: "e.morales@bancofcal.com", branch: "Orange County CC", lastActive: "12 min ago", status: "Online", username: "e.morales", password: "BancStaff2026!" },
+  { id: "STF-03", name: "Marcus Holloway", role: "Operations Manager", email: "m.holloway@bancofcal.com", branch: "Downtown LA", lastActive: "38 min ago", status: "Away", username: "m.holloway", password: "BancStaff2026!" },
+  { id: "STF-04", name: "Dana Whitmore", role: "Compliance Officer", email: "d.whitmore@bancofcal.com", branch: "HQ · Santa Ana", lastActive: "1 hr ago", status: "Online", username: "d.whitmore", password: "BancStaff2026!" },
+  { id: "STF-05", name: "Sam Ortiz", role: "Support Specialist", email: "s.ortiz@bancofcal.com", branch: "Client Care Center", lastActive: "3 hrs ago", status: "Offline", username: "s.ortiz", password: "BancStaff2026!" },
 ];
 
 export const DEPOSIT_TREND = [

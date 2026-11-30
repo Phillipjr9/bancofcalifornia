@@ -212,17 +212,31 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [newStaff, setNewStaff] = useState<{
     name: string;
     email: string;
+    username: string;
+    password: string;
     role: Exclude<AdminStaff["role"], "System Admin">;
     branch: string;
     permissions: AdminSection[];
   }>({
     name: "",
     email: "",
+    username: "",
+    password: "",
     role: "Operations Manager",
     branch: "Los Angeles HQ",
     permissions: DEFAULT_PERMS_BY_ROLE["Operations Manager"],
   });
   const [activeAdminId, setActiveAdminId] = useState<string>(() => readDemoState("active-admin-id", "STF-01"));
+  const [adminAuthed, setAdminAuthed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("banc-admin:authed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const activeAdmin = staff.find((s) => s.id === activeAdminId) ?? staff[0];
   const isSuperAdmin = activeAdmin?.role === "System Admin";
@@ -639,6 +653,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       id: `STF-${100 + staff.length + 1}`,
       name: newStaff.name.trim(),
       email: newStaff.email.trim(),
+      username: newStaff.username.trim() || newStaff.email.trim().split("@")[0],
+      password: newStaff.password.trim() || "BancStaff2026!",
       role: newStaff.role,
       branch: newStaff.branch.trim() || "Los Angeles HQ",
       status: "Online",
@@ -648,12 +664,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setStaff((prev) => [member, ...prev]);
     pushAudit(
       "Limited admin created",
-      `${member.name} (${member.role}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}.`,
+      `${member.name} (${member.role} · @${member.username}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}.`,
     );
-    notify(`Limited admin ${member.name} created.`);
+    notify(`Limited admin ${member.name} (@${member.username}) created.`);
     setNewStaff({
       name: "",
       email: "",
+      username: "",
+      password: "",
       role: "Operations Manager",
       branch: "Los Angeles HQ",
       permissions: DEFAULT_PERMS_BY_ROLE["Operations Manager"],
@@ -804,6 +822,106 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   /* ------------------------------ render ------------------------------ */
 
+  const handleAdminLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    const q = loginUser.trim().toLowerCase();
+    const matched = staff.find(
+      (s) =>
+        (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
+        s.password === loginPass,
+    );
+    if (!matched) {
+      setLoginError("Invalid administrator User ID or password.");
+      return;
+    }
+    if (matched.status === "Offline") {
+      setLoginError("This administrator account is disabled. Contact a Super Admin.");
+      return;
+    }
+    setActiveAdminId(matched.id);
+    setAdminAuthed(true);
+    try {
+      window.localStorage.setItem("banc-admin:authed", "true");
+    } catch {
+      /* ignore */
+    }
+    setLoginUser("");
+    setLoginPass("");
+  };
+
+  const handleAdminSignOut = () => {
+    setAdminAuthed(false);
+    try {
+      window.localStorage.removeItem("banc-admin:authed");
+    } catch {
+      /* ignore */
+    }
+  };
+
+  if (!adminAuthed) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#001b2c] font-sans text-white">
+        <header className="border-b border-white/10 px-6 py-4">
+          <div className="mx-auto flex max-w-[1200px] items-center justify-between">
+            <img src="/boc-logo-rev.svg" alt="Banc of California" className="h-8 w-auto" />
+            <a href="#" className="text-[12px] font-bold text-[#7ed3f2] hover:underline">
+              ← Back to website
+            </a>
+          </div>
+        </header>
+        <main className="flex flex-1 items-center justify-center px-4 py-12">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-white p-8 text-[#12242f] shadow-2xl">
+            <p className="text-[10.5px] font-bold uppercase tracking-[0.18em] text-[#007db6]">
+              Banc of California · Operations
+            </p>
+            <h1 className="mt-1.5 font-display text-[22px] font-bold text-[#011a29]">
+              Admin Console Sign In
+            </h1>
+            <p className="mt-1.5 text-[12.5px] text-[#51606c]">
+              Sign in with your Super Admin or Limited Admin credentials.
+            </p>
+            <form onSubmit={handleAdminLogin} className="mt-6 space-y-4">
+              <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
+                Admin User ID or Email
+                <input
+                  type="text"
+                  value={loginUser}
+                  onChange={(e) => setLoginUser(e.target.value)}
+                  placeholder="superadmin"
+                  autoComplete="username"
+                  className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3.5 py-2.5 text-[13.5px] font-normal text-[#12242f] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/20"
+                />
+              </label>
+              <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
+                Password
+                <input
+                  type="password"
+                  value={loginPass}
+                  onChange={(e) => setLoginPass(e.target.value)}
+                  placeholder="Enter password"
+                  autoComplete="current-password"
+                  className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3.5 py-2.5 text-[13.5px] font-normal text-[#12242f] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/20"
+                />
+              </label>
+              {loginError && (
+                <p role="alert" className="rounded-lg border-l-4 border-[#b3261e] bg-[#fdecec] px-3.5 py-2.5 text-[12px] font-semibold text-[#991b1b]">
+                  {loginError}
+                </p>
+              )}
+              <button
+                type="submit"
+                className="w-full rounded-full bg-[#007db6] py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                Sign in to Admin Console
+              </button>
+            </form>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#f2f5f8] font-sans text-[#12242f]">
       <DemoBanner />
@@ -883,9 +1001,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   {isSuperAdmin ? "Super Admin" : `Limited · ${activeAdmin?.role}`}
                 </p>
               </div>
-              <a href="#/signin" aria-label="Sign out" className="text-white/60 transition-colors hover:text-white">
+              <button
+                type="button"
+                onClick={handleAdminSignOut}
+                aria-label="Sign out"
+                className="text-white/60 transition-colors hover:text-white"
+              >
                 <LogOutIcon className="h-4.5 w-4.5" />
-              </a>
+              </button>
             </div>
             <label className="mt-3 block">
               <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-white/45">
@@ -1772,6 +1895,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       <label className="text-[11.5px] font-semibold text-[#51606c]">
                         Branch
                         <input type="text" value={newStaff.branch} onChange={(e) => setNewStaff({ ...newStaff, branch: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Login User ID
+                        <input type="text" value={newStaff.username} onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })} placeholder="e.g. m.patel" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Initial Password
+                        <input type="password" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} placeholder="Min 8 characters" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                       </label>
                     </div>
 
