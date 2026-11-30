@@ -62,7 +62,7 @@ export function OverviewView({
   onOpenModal: (m: ActionModalKind) => void;
   onOpenMessages: () => void;
 }) {
-  const byId = (id: AccountRecord["id"]) => accounts.find((a) => a.id === id)!;
+  const byId = (id: AccountRecord["id"]) => accounts.find((a) => a.id === id);
   const [railOpen, setRailOpen] = useState(true);
   const [justOpened, setJustOpened] = useState<{
     productName: string;
@@ -119,32 +119,34 @@ export function OverviewView({
       pictogram: "/real/Personal-Banking-Pictogram.svg",
       total: personalDeposits,
       totalLabel: "Total available",
-      accounts: [byId("checking"), byId("savings")],
+      accounts: accounts.filter((a) => a.group === "personal" && a.kind === "deposit" && a.id !== "cd"),
     },
     {
       title: "Certificates",
-      accounts: [byId("cd")],
+      accounts: accounts.filter((a) => a.id === "cd"),
     },
     {
       title: "Loans",
-      accounts: [byId("mortgage")],
+      accounts: accounts.filter((a) => a.group === "personal" && a.kind === "loan"),
     },
     {
-      title: "Business · Golden Coast Provisions LLC",
+      title: `Business · ${accounts.find((a) => a.group === "business")?.entityName ?? "Business Banking"}`,
       pictogram: "/real/Business-Banking-Header-Pictogram.svg",
       total: businessDeposits,
       totalLabel: "Total available",
       badge: "4 items need review",
-      accounts: [byId("business-checking"), byId("business-savings"), byId("business-card"), byId("business-credit"), byId("commercial-loan")],
+      accounts: accounts.filter((a) => a.group === "business"),
     },
-  ];
+  ].filter((g) => g.accounts.length > 0);
+
+  const suggestedCardBalance = byId("business-card")?.balance ?? 0;
 
   const quickActions = [
     { label: "Transfer", icon: TransferIcon, onClick: () => onOpenModal({ kind: "transfer" }) },
     {
       label: "Pay a bill",
       icon: SendIcon,
-      onClick: () => onOpenModal({ kind: "pay-liability", targetId: "business-card", fromId: "business-checking", suggestedAmount: byId("business-card").balance }),
+      onClick: () => onOpenModal({ kind: "pay-liability", targetId: "business-card", fromId: "business-checking", suggestedAmount: suggestedCardBalance }),
     },
     { label: "Deposit a check", icon: UploadIcon, onClick: () => onOpenModal({ kind: "deposit", accountId: "checking" }) },
     { label: "Send with Zelle®", icon: ZapBoltIcon, onClick: () => onOpenModal({ kind: "zelle", accountId: "checking" }) },

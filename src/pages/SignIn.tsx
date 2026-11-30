@@ -1,10 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
 import { ADMIN_STAFF, type AdminStaff } from "../data/adminData";
 import { navigate } from "../lib/router";
 import {
   ArrowRight,
-  CheckCircleIcon,
   EyeIcon,
   EyeOffIcon,
   InfoIcon,
@@ -49,6 +48,15 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const [submitted, setSubmitted] = useState(false);
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [lockError, setLockError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!submitted) return;
+    const target = mode === "business" ? "#/dashboard/business-checking" : "#/dashboard";
+    const timer = window.setTimeout(() => {
+      navigate(target);
+    }, 950);
+    return () => window.clearTimeout(timer);
+  }, [submitted, mode]);
 
   const validate = (): Errors => {
     const next: Errors = {};
@@ -391,71 +399,27 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
           </div>
         </>
       ) : (
-        /* ---------- simulated result ---------- */
-        <div aria-live="polite">
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#e6f4ea] text-[#1e7b3c]">
-            <CheckCircleIcon className="h-7 w-7" />
-          </span>
-          <h1 className="mt-6 font-display text-[1.9rem] font-extrabold leading-tight text-[#011a29]">
-            Sign-in complete.
+        /* ---------- smooth loading transition into dashboard ---------- */
+        <div aria-live="polite" className="py-12 text-center">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#eaf5fb]">
+            <span
+              className="h-9 w-9 animate-spin rounded-full border-[3px] border-[#007db6]/25 border-t-[#007db6]"
+              aria-hidden
+            />
+          </div>
+          <h1 className="mt-6 font-display text-[1.6rem] font-extrabold leading-tight text-[#011a29]">
+            Signing you in…
           </h1>
-          <p className="mt-3 max-w-md text-[14px] leading-relaxed text-[#5b6770]">
-            Your sign-in was validated and you can continue to online banking.
+          <p className="mt-2 text-[13.5px] text-[#5b6770]">
+            Securing your session and loading your{" "}
+            {mode === "business" ? "Business Online" : "Online Banking"} dashboard.
           </p>
-
-          <dl className="mt-7 divide-y divide-[#e5e9eb] border-y border-[#e5e9eb] text-[13px]">
-            <div className="flex items-center justify-between gap-4 py-3">
-              <dt className="font-semibold text-[#5b6770]">Selected portal</dt>
-              <dd className="font-bold text-[#011a29]">{mode === "personal" ? "Personal Online" : "Business Online"}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-4 py-3">
-              <dt className="font-semibold text-[#5b6770]">User ID entered</dt>
-              <dd className="font-mono font-bold text-[#011a29]">{userId}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-4 py-3">
-              <dt className="font-semibold text-[#5b6770]">Remember device</dt>
-              <dd className="font-bold text-[#011a29]">{remember ? "Yes" : "No"}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-4 py-3">
-              <dt className="font-semibold text-[#5b6770]">Network requests sent</dt>
-              <dd className="font-bold text-[#1e7b3c]">0</dd>
-            </div>
-          </dl>
-
-          <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-            <a
-              href={mode === "business" ? "#/dashboard/business-checking" : "#/dashboard/checking"}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-sm bg-[#007db6] px-5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#00608c]"
-            >
-              Open {mode === "business" ? "Business Checking" : "Personal Checking"} Dashboard
-              <ArrowRight className="h-4 w-4" />
-            </a>
-            <a
-              href="#/dashboard"
-              className="inline-flex h-11 items-center justify-center rounded-sm border-2 border-[#011a29] px-5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#011a29] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
-            >
-              All Accounts Overview
-            </a>
+          <div className="mx-auto mt-6 h-1.5 w-56 overflow-hidden rounded-full bg-[#e5edf2]">
+            <div className="h-full w-full origin-left animate-pulse rounded-full bg-gradient-to-r from-[#007db6] via-[#30bced] to-[#007db6]" />
           </div>
-          <div className="mt-3">
-            <button
-              onClick={() => {
-                setSubmitted(false);
-                setPassword("");
-              }}
-              className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#5b6770] hover:text-[#007db6] hover:underline"
-            >
-              ← Back to sign-in form
-            </button>
-          </div>
-
-          <div className="mt-7 flex gap-3 border-l-4 border-[#007db6] bg-[#eef7fb] p-4">
-            <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#007db6]" />
-            <p className="text-[11px] leading-relaxed text-[#375a6c]">
-              Looking for the real thing? Banc of California's genuine online banking is reached
-              only through their official website. Never follow a link from an unexpected message.
-            </p>
-          </div>
+          <p className="mt-4 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#7a8894]">
+            <ShieldIcon className="h-3.5 w-3.5 text-[#007db6]" /> 256-bit TLS encrypted session
+          </p>
         </div>
       )}
     </AuthScaffold>

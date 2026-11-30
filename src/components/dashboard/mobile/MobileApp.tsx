@@ -84,18 +84,24 @@ export function MobileApp({
     }
   }, [section]);
 
-  // Order accounts so the top 4 match Screenshot 1's sequence while preserving all 9 accounts
+  // Preserve preferred order for standard IDs, and include all admin-provisioned accounts
+  const preferredOrder = [
+    "business-savings",
+    "checking",
+    "cd",
+    "savings",
+    "business-checking",
+    "business-card",
+    "business-credit",
+    "mortgage",
+    "commercial-loan",
+  ];
   const orderedAccounts: AccountRecord[] = [
-    accounts.find((a) => a.id === "business-savings")!,
-    accounts.find((a) => a.id === "checking")!,
-    accounts.find((a) => a.id === "cd")!,
-    accounts.find((a) => a.id === "savings")!,
-    accounts.find((a) => a.id === "business-checking")!,
-    accounts.find((a) => a.id === "business-card")!,
-    accounts.find((a) => a.id === "business-credit")!,
-    accounts.find((a) => a.id === "mortgage")!,
-    accounts.find((a) => a.id === "commercial-loan")!,
-  ].filter(Boolean);
+    ...preferredOrder
+      .map((id) => accounts.find((a) => a.id === id))
+      .filter((a): a is AccountRecord => Boolean(a)),
+    ...accounts.filter((a) => !preferredOrder.includes(a.id)),
+  ];
 
   const selected = orderedAccounts.find((a) => a.id === selectedId) ?? orderedAccounts[0];
 
