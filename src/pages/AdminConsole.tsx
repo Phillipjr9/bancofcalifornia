@@ -609,8 +609,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         const opening = account.openedDate ? new Date(`${account.openedDate}T12:00:00Z`) : null;
         if (opening && cursor < opening) continue;
         const purchase = Math.round((12 + ((eventIndex * 37 + slot * 19) % 174) + slot * 0.25) * 100) / 100;
-        const isDeposit = (eventIndex + slot) % 3 === 0;
-        const amount = isDeposit ? purchase * 10 : -purchase;
+        const isDeposit = (eventIndex + slot) % 3 === 1;
+        const amount = isDeposit ? Math.round(purchase * 6 * 100) / 100 : -purchase;
         const template = isDeposit
           ? depositMerchants[(eventIndex + slot) % depositMerchants.length]
           : purchaseMerchants[(eventIndex + slot) % purchaseMerchants.length];

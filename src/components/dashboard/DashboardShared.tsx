@@ -352,6 +352,7 @@ export function TransactionLedger({
   const [filter, setFilter] = useState<"all" | "credits" | "debits" | "pending">("all");
   const [selectedTx, setSelectedTx] = useState<TransactionItem | null>(null);
   const [exported, setExported] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(20);
 
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
@@ -371,9 +372,11 @@ export function TransactionLedger({
     });
   }, [transactions, query, filter]);
 
+  const visibleFiltered = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+
   const groups = useMemo(() => {
-    const pending = filtered.filter((t) => t.status === "Pending");
-    const posted = filtered.filter((t) => t.status !== "Pending");
+    const pending = visibleFiltered.filter((t) => t.status === "Pending");
+    const posted = visibleFiltered.filter((t) => t.status !== "Pending");
     const byDate = new Map<string, TransactionItem[]>();
     for (const t of posted) {
       const arr = byDate.get(t.date) ?? [];
@@ -384,7 +387,7 @@ export function TransactionLedger({
     if (pending.length) out.push({ label: "Pending transactions", items: pending, pending: true });
     for (const [date, items] of byDate) out.push({ label: date, items });
     return out;
-  }, [filtered]);
+  }, [visibleFiltered]);
 
   const exportCsv = () => {
     const header = "Date,Description,Category,Method,Status,Reference,Amount\n";
@@ -528,6 +531,34 @@ export function TransactionLedger({
             </ul>
           </div>
         ))
+      )}
+
+      {filtered.length > 20 && (
+        <div className="flex items-center justify-between border-t border-[#eef1f4] px-5 py-3.5 text-[12px]">
+          <span className="text-[#7a8894]">
+            Showing {Math.min(visibleCount, filtered.length)} of {filtered.length} transactions
+          </span>
+          <div className="flex items-center gap-2">
+            {visibleCount < filtered.length && (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((c) => c + 20)}
+                className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                Show more
+              </button>
+            )}
+            {visibleCount > 20 && (
+              <button
+                type="button"
+                onClick={() => setVisibleCount(20)}
+                className="rounded-full border border-[#cdd7de] px-3.5 py-1.5 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Show less
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Transaction detail drawer */}

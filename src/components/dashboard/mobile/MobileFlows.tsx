@@ -97,9 +97,9 @@ export function DepositScreen({
   onClose: () => void;
 }) {
   const depositAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const [accountId, setAccountId] = useState<AccountId>("checking");
-  const [front, setFront] = useState(false);
-  const [back, setBack] = useState(false);
+  const [accountId, setAccountId] = useState<AccountId>(depositAccounts[0]?.id ?? "checking");
+  const [frontPreview, setFrontPreview] = useState<string | null>(null);
+  const [backPreview, setBackPreview] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [editingAmount, setEditingAmount] = useState(false);
   const [done, setDone] = useState(false);
@@ -108,28 +108,28 @@ export function DepositScreen({
 
   const account = accounts.find((a) => a.id === accountId) ?? depositAccounts[0];
   const parsed = Number.parseFloat(amount);
-  const ready = front && back && !Number.isNaN(parsed) && parsed > 0 && parsed <= 2500;
+  const ready = Boolean(account && frontPreview && backPreview && !Number.isNaN(parsed) && parsed > 0 && parsed <= 2500);
 
-  const handleCapture = (side: "front" | "back") => {
+  const handlePhotoChange = (side: "front" | "back", file: File | null) => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
     if (side === "front") {
-      const next = !front;
-      setFront(next);
-      if (next && !amount) setAmount("450.00");
+      if (frontPreview) URL.revokeObjectURL(frontPreview);
+      setFrontPreview(url);
     } else {
-      const next = !back;
-      setBack(next);
-      if (next && !amount) setAmount("450.00");
+      if (backPreview) URL.revokeObjectURL(backPreview);
+      setBackPreview(url);
     }
   };
 
   const submit = () => {
-    if (!ready) return;
+    if (!ready || !account) return;
     onExecuteTransfer({
       fromId: "external",
-      toId: accountId,
+      toId: account.id,
       amount: parsed,
-      memo: "Mobile check deposit (front & back endorsed)",
-      merchantLabel: "Mobile Check Deposit #1094",
+      memo: "Mobile check deposit (front & back captured)",
+      merchantLabel: "Mobile Check Deposit",
       method: "Mobile Deposit",
     });
     setDone(true);
@@ -233,38 +233,43 @@ export function DepositScreen({
 
           <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
 
-          {/* Front Check & Back Check capture tiles */}
+          {/* Front Check & Back Check capture tiles (real camera / photo upload) */}
           <div className="grid grid-cols-2 divide-x divide-[#e4e7eb] border-y border-[#e4e7eb]">
             {(
               [
-                { side: "front", label: "Front Check", captured: front },
-                { side: "back", label: "Back Check", captured: back },
+                { side: "front", label: "Front Check", preview: frontPreview },
+                { side: "back", label: "Back Check", preview: backPreview },
               ] as const
             ).map((tile) => (
               <div key={tile.label} className="px-4 py-5">
-                <button
-                  type="button"
-                  onClick={() => handleCapture(tile.side)}
-                  className={`relative flex h-24 w-full flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg transition-colors ${
-                    tile.captured
+                <label
+                  className={`relative flex h-24 w-full cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg transition-colors ${
+                    tile.preview
                       ? "border border-[#1e7b45]/40 bg-[#f2fbf6]"
                       : "bg-[#f0f2f4] active:bg-[#e3e8ec]"
                   }`}
                 >
-                  {tile.captured ? (
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="sr-only"
+                    onChange={(e) => handlePhotoChange(tile.side, e.target.files?.[0] ?? null)}
+                  />
+                  {tile.preview ? (
                     <>
-                      <CheckCircleIcon className="h-6 w-6 text-[#1e7b45]" />
-                      <span className="font-mono text-[10px] font-bold text-[#12242f]">
-                        {tile.side === "front" ? "CHK #1094 · $450.00" : "ENDORSED: M. SOLANO"}
-                      </span>
-                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e7b45]">
-                        Captured (Tap to retake)
+                      <img src={tile.preview} alt={tile.label} className="h-full w-full object-cover" />
+                      <span className="absolute bottom-1 rounded-full bg-[#12242f]/80 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">
+                        Retake
                       </span>
                     </>
                   ) : (
-                    <CameraIcon className="h-7 w-7 text-[#005a8c]" />
+                    <>
+                      <CameraIcon className="h-7 w-7 text-[#005a8c]" />
+                      <span className="text-[10px] font-semibold text-[#5b6770]">Open Camera</span>
+                    </>
                   )}
-                </button>
+                </label>
                 <p className="mt-3 text-[15.5px] font-extrabold text-[#12242f]">{tile.label}</p>
               </div>
             ))}
@@ -314,13 +319,12 @@ export function DepositScreen({
           </div>
           <div className="min-h-[220px] bg-[#f4f5f7] px-4 py-4">
             <p className="text-[13.5px] text-[#5b6770]">
-              A receipt will be emailed to{" "}
-              <span className="font-semibold text-[#12242f]">marina.solano@example.com</span>
+              A deposit receipt will be sent to your email address on file.
             </p>
-            {(!front || !back) && (
+            {(!frontPreview || !backPreview) && (
               <p className="mt-3 text-[12px] text-[#7a8894]">
-                Tip: Tap <strong>Front Check</strong> and <strong>Back Check</strong> above to
-                simulate check photo capture, then tap <strong>Continue</strong> below.
+                Tap <strong>Front Check</strong> and <strong>Back Check</strong> above to open your
+                camera, enter the exact check amount, then tap <strong>Continue</strong> below.
               </p>
             )}
           </div>
