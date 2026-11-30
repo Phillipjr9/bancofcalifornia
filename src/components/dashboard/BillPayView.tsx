@@ -18,14 +18,7 @@ type Payee = {
   category: string;
 };
 
-const INITIAL_PAYEES: Payee[] = [
-  { id: "pay-1", name: "Southern California Edison", acct: "*3391", delivery: "4 days to deliver", category: "Utilities" },
-  { id: "pay-2", name: "Pacific Coast Mortgage Servicing", acct: "*6612", delivery: "2 days to deliver", category: "Mortgage" },
-  { id: "pay-3", name: "Irvine Industrial Park LLC", acct: "*4108", delivery: "3 days to deliver", category: "Rent & Lease" },
-  { id: "pay-4", name: "Cox Business Fiber", acct: "*9012", delivery: "2 days to deliver", category: "Telecom" },
-  { id: "pay-5", name: "Pacific Freight Systems", acct: "*7730", delivery: "3 days to deliver", category: "Vendors" },
-  { id: "pay-6", name: "Golden State Water Co.", acct: "*2214", delivery: "4 days to deliver", category: "Utilities" },
-];
+const INITIAL_PAYEES: Payee[] = [];
 
 type Scheduled = {
   id: string;
@@ -36,11 +29,7 @@ type Scheduled = {
   frequency: string;
 };
 
-const INITIAL_SCHEDULED: Scheduled[] = [
-  { id: "sch-1", payeeName: "Pacific Coast Mortgage Servicing", fromId: "checking", amount: 3250, date: "Mar 20, 2026", frequency: "Monthly" },
-  { id: "sch-2", payeeName: "Southern California Edison", fromId: "checking", amount: 214.6, date: "Mar 22, 2026", frequency: "Monthly" },
-  { id: "sch-3", payeeName: "Irvine Industrial Park LLC", fromId: "business-checking", amount: 14200, date: "Apr 01, 2026", frequency: "Monthly" },
-];
+const INITIAL_SCHEDULED: Scheduled[] = [];
 
 export function BillPayView({
   accounts,
@@ -54,11 +43,11 @@ export function BillPayView({
   const depositAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
   const [payees, setPayees] = useState<Payee[]>(INITIAL_PAYEES);
   const [scheduled, setScheduled] = useState<Scheduled[]>(INITIAL_SCHEDULED);
-  const [payeeId, setPayeeId] = useState(INITIAL_PAYEES[0].id);
-  const [fromId, setFromId] = useState<AccountId>("checking");
-  const [amount, setAmount] = useState("100.00");
+  const [payeeId, setPayeeId] = useState("");
+  const [fromId, setFromId] = useState<AccountId>(depositAccounts[0]?.id ?? "checking");
+  const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
-  const [deliverBy, setDeliverBy] = useState("2026-03-02");
+  const [deliverBy, setDeliverBy] = useState(new Date().toISOString().slice(0, 10));
   const [frequency, setFrequency] = useState("One Time");
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -71,7 +60,7 @@ export function BillPayView({
   const fromAcc = accounts.find((a) => a.id === fromId) ?? depositAccounts[0];
   const parsed = Number.parseFloat(amount);
   const valid =
-    !Number.isNaN(parsed) && parsed > 0 && parsed <= (fromAcc?.available ?? 0);
+    Boolean(payee) && !Number.isNaN(parsed) && parsed > 0 && parsed <= (fromAcc?.available ?? 0);
 
   const visiblePayees = useMemo(() => {
     const q = search.trim().toLowerCase();

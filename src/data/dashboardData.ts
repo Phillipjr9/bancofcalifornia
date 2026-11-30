@@ -803,150 +803,23 @@ export const INITIAL_TRANSACTIONS: TransactionItem[] = [
   },
 ];
 
-export const INITIAL_EMPLOYEE_CARDS: EmployeeCard[] = [
-  {
-    id: "ec-1",
-    holder: "Marina Solano",
-    role: "Managing Owner (Primary)",
-    last4: "3091",
-    monthlyLimit: 30000,
-    monthSpend: 3294.0,
-    frozen: false,
-  },
-  {
-    id: "ec-2",
-    holder: "David Chen",
-    role: "Controller · Cloud & Tech",
-    last4: "4108",
-    monthlyLimit: 15000,
-    monthSpend: 1842.5,
-    frozen: false,
-  },
-  {
-    id: "ec-3",
-    holder: "Rachel Kim",
-    role: "Accounts Payable · Supplies",
-    last4: "5540",
-    monthlyLimit: 20000,
-    monthSpend: 3925.0,
-    frozen: false,
-  },
-  {
-    id: "ec-4",
-    holder: "Logistics Fleet Card",
-    role: "Delivery Vans · Fuel Only",
-    last4: "7732",
-    monthlyLimit: 10000,
-    monthSpend: 2418.75,
-    frozen: false,
-  },
-];
+export const INITIAL_EMPLOYEE_CARDS: EmployeeCard[] = [];
 
-export const MORTGAGE_ESCROW_ITEMS = [
-  { label: "Current Escrow Reserve Balance", value: "$6,420.15", note: "Sufficient for upcoming tax installment" },
-  { label: "Orange County Property Tax (Semi-Annual)", value: "$3,840.00", note: "Next disbursement Apr 10, 2026" },
-  { label: "California Homeowners Hazard Insurance", value: "$2,180.00 / yr", note: "Policy renewed Oct 2025" },
-];
+export const MORTGAGE_ESCROW_ITEMS: { label: string; value: string; note: string }[] = [];
 
-export const INITIAL_SAVINGS_GOALS: SavingsGoal[] = [
-  {
-    id: "g-1",
-    name: "6-Month Emergency Reserve",
-    target: 35000,
-    saved: 31200,
-    targetDate: "Jun 2026",
-    monthlyAuto: 750,
-  },
-  {
-    id: "g-2",
-    name: "Coastal Home Renovation",
-    target: 45000,
-    saved: 24650,
-    targetDate: "Dec 2026",
-    monthlyAuto: 500,
-  },
-  {
-    id: "g-3",
-    name: "Annual Travel & Sabbatical",
-    target: 12000,
-    saved: 9000,
-    targetDate: "Aug 2026",
-    monthlyAuto: 250,
-  },
-];
+export const INITIAL_SAVINGS_GOALS: SavingsGoal[] = [];
 
-export const INITIAL_POSITIVE_PAY: PositivePayException[] = [
-  {
-    id: "pp-1",
-    checkNumber: "4199",
-    payee: "Pacific Freight Systems Inc.",
-    amount: 4820.0,
-    presentedDate: "Today · 8:14 AM PT",
-    reason: "Check amount differs from issued register ($4,280.00 issued)",
-    decision: "pending",
-  },
-  {
-    id: "pp-2",
-    checkNumber: "4204",
-    payee: "Unknown Payee — Paper Presentment",
-    amount: 1950.0,
-    presentedDate: "Today · 7:42 AM PT",
-    reason: "Check number not found in issued check file",
-    decision: "pending",
-  },
-];
+export const INITIAL_POSITIVE_PAY: PositivePayException[] = [];
 
-export const INITIAL_BUSINESS_APPROVALS: PendingBusinessApproval[] = [
-  {
-    id: "ap-1",
-    type: "Wire",
-    title: "Domestic Wire — Central Valley Growers Co-op",
-    initiatedBy: "David Chen (Controller)",
-    amount: 28400.0,
-    dueDate: "Cutoff Today 2:00 PM PT",
-    status: "pending",
-  },
-  {
-    id: "ap-2",
-    type: "ACH Batch",
-    title: "Vendor ACH Batch (11 California Suppliers)",
-    initiatedBy: "Rachel Kim (AP Lead)",
-    amount: 16890.5,
-    dueDate: "Scheduled Feb 28, 2026",
-    status: "pending",
-  },
-];
+export const INITIAL_BUSINESS_APPROVALS: PendingBusinessApproval[] = [];
 
-export const TEAM_SIGNERS = [
-  { name: "Marina Solano", role: "Managing Owner", access: "Full Admin & Dual Approver", wireLimit: "$250,000", active: true },
-  { name: "David Chen", role: "Controller", access: "Initiate Wire / ACH · Positive Pay", wireLimit: "$50,000 (Dual)", active: true },
-  { name: "Rachel Kim", role: "Accounts Payable", access: "Draft ACH & View Statements", wireLimit: "View Only", active: true },
-];
+export const TEAM_SIGNERS: { name: string; role: string; access: string; wireLimit: string; active: boolean }[] = [];
 
-export const PERSONAL_CASHFLOW: CashFlowMonth[] = [
-  { month: "Sep", inflow: 11800, outflow: 8420 },
-  { month: "Oct", inflow: 12400, outflow: 9150 },
-  { month: "Nov", inflow: 12800, outflow: 9890 },
-  { month: "Dec", inflow: 16200, outflow: 11400 },
-  { month: "Jan", inflow: 12800, outflow: 8210 },
-  { month: "Feb", inflow: 14050, outflow: 8690 },
-];
+export const PERSONAL_CASHFLOW: CashFlowMonth[] = [];
 
-export const BUSINESS_CASHFLOW: CashFlowMonth[] = [
-  { month: "Sep", inflow: 164000, outflow: 128000 },
-  { month: "Oct", inflow: 182500, outflow: 139200 },
-  { month: "Nov", inflow: 215000, outflow: 158400 },
-  { month: "Dec", inflow: 248000, outflow: 171900 },
-  { month: "Jan", inflow: 191200, outflow: 146800 },
-  { month: "Feb", inflow: 218400, outflow: 154600 },
-];
+export const BUSINESS_CASHFLOW: CashFlowMonth[] = [];
 
-export const STATEMENTS_LIST = [
-  { period: "February 2026 (Current Cycle)", status: "In Progress", date: "Closes Feb 28, 2026" },
-  { period: "January 2026 Statement", status: "PDF Ready", date: "Jan 31, 2026" },
-  { period: "December 2025 Statement", status: "PDF Ready", date: "Dec 31, 2025" },
-  { period: "2025 Year-End Tax Summary (1099-INT)", status: "PDF Ready", date: "Jan 15, 2026" },
-];
+export const STATEMENTS_LIST: { period: string; status: string; date: string }[] = [];
 
 export const RELATIONSHIP_BANKERS = {
   business: {

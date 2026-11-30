@@ -10,29 +10,7 @@ type Message = {
   body: string;
 };
 
-const SEEDED: Message[] = [
-  {
-    id: "m1",
-    from: "banker",
-    author: "Elena Morales · Relationship Manager",
-    time: "Feb 24 · 9:12 AM",
-    body: "Hello — your Q1 treasury review is ready. Let me know if you'd like to review liquidity sweep options for your operating accounts.",
-  },
-  {
-    id: "m2",
-    from: "you",
-    author: "You",
-    time: "Feb 24 · 10:03 AM",
-    body: "Yes, let's keep a $250k floor in checking and sweep the rest. Also, can we raise Rachel's ACH draft limit before the March supplier run?",
-  },
-  {
-    id: "m3",
-    from: "banker",
-    author: "Elena Morales · Relationship Manager",
-    time: "Feb 25 · 4:41 PM",
-    body: "Done — sweep is active and Rachel's draft limit request is with our treasury team (typically one business day). I also flagged two Positive Pay exceptions on today's presentment file for your review in Business Checking.",
-  },
-];
+const SEEDED: Message[] = [];
 
 export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [messages, setMessages] = useState<Message[]>(SEEDED);
