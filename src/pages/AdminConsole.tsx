@@ -873,10 +873,27 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const resetAdminDemo = () => {
     try {
-      const keys = ["customers", "customers-v2", "approvals", "exceptions", "cards", "audit", "staff", "staff-v2", "draft-rates", "rates", "features"];
+      const keys = [
+        "customers",
+        "customers-v2",
+        "approvals",
+        "approvals-v2",
+        "exceptions",
+        "exceptions-v2",
+        "cards",
+        "cards-v2",
+        "audit",
+        "audit-v2",
+        "staff",
+        "staff-v2",
+        "draft-rates",
+        "rates",
+        "features",
+      ];
       keys.forEach((k) => window.localStorage.removeItem(`banc-admin:${k}`));
       window.localStorage.removeItem(SHARED_ACCOUNTS_KEY);
       window.localStorage.removeItem(SHARED_TRANSACTIONS_KEY);
+      window.localStorage.removeItem("boc-active-customer");
     } catch {
       /* ignore */
     }
