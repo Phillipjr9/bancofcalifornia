@@ -19,7 +19,7 @@ type Errors = { userId?: string; password?: string };
 
 function isCustomerRestricted(inputUserId: string): boolean {
   try {
-    const raw = window.localStorage.getItem("banc-admin:customers");
+    const raw = window.localStorage.getItem("banc-admin:customers-v2");
     if (!raw) return false;
     const list = JSON.parse(raw) as { id?: string; name?: string; email?: string; status?: string }[];
     if (!Array.isArray(list)) return false;
@@ -68,7 +68,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
     // Check if credentials match a Super Admin or Limited Admin
     try {
-      const rawStaff = window.localStorage.getItem("banc-admin:staff");
+      const rawStaff = window.localStorage.getItem("banc-admin:staff-v2");
       const staffList: AdminStaff[] = rawStaff ? (JSON.parse(rawStaff) as AdminStaff[]) : ADMIN_STAFF;
       const q = userId.trim().toLowerCase();
       const matchedAdmin = staffList.find(
