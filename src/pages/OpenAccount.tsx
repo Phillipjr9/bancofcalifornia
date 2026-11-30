@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
+import { syncKeyToDatabase } from "../lib/dbSync";
 import {
   ArrowLeftIcon,
   ArrowRight,
@@ -153,6 +154,33 @@ export function OpenAccount() {
             ts: Date.now(),
           }),
         );
+
+        // Register the new applicant so they appear in Admin Console & can sign in
+        const fullName = `${fields.firstName.trim()} ${fields.lastName.trim()}`.trim();
+        const rawCust = localStorage.getItem("banc-admin:customers-v2");
+        const existing = rawCust ? (JSON.parse(rawCust) as unknown[]) : [];
+        const newRecord = {
+          id: `CUS-${1000 + existing.length + 1}`,
+          name: isBusiness && fields.businessName.trim() ? fields.businessName.trim() : fullName,
+          segment: isBusiness ? "Business" : "Personal",
+          email: fields.email.trim(),
+          username: fields.email.trim().split("@")[0],
+          password: fields.password,
+          phone: fields.phone.trim() || "Not provided",
+          city: `${fields.city.trim()}, ${fields.state}`,
+          since: new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+          accounts: 1,
+          balance: 0,
+          kyc: "Pending",
+          status: "Active",
+        };
+        const updatedCustomers = [newRecord, ...existing];
+        localStorage.setItem("banc-admin:customers-v2", JSON.stringify(updatedCustomers));
+        localStorage.setItem(
+          "boc-active-customer",
+          JSON.stringify({ id: newRecord.id, name: newRecord.name, email: newRecord.email }),
+        );
+        syncKeyToDatabase("banc-admin:customers-v2", updatedCustomers);
       } catch {
         /* storage unavailable */
       }

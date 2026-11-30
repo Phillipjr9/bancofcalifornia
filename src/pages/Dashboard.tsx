@@ -110,8 +110,8 @@ function accountIcon(id: AccountId, cls = "h-4 w-4") {
   }
 }
 
-const ACCOUNTS_KEY = "boc-demo-accounts-v1";
-const TRANSACTIONS_KEY = "boc-demo-transactions-v1";
+const ACCOUNTS_KEY = "boc-accounts-v2";
+const TRANSACTIONS_KEY = "boc-transactions-v2";
 
 function loadStored<T>(key: string, fallback: T): T {
   try {
@@ -124,29 +124,69 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
+type ActiveCustomer = { id?: string; name: string; email?: string };
+
+function readActiveCustomer(): ActiveCustomer {
+  try {
+    const raw = window.localStorage.getItem("boc-active-customer");
+    if (raw) {
+      const parsed = JSON.parse(raw) as ActiveCustomer;
+      if (parsed?.name) return parsed;
+    }
+  } catch {
+    /* fallback */
+  }
+  return { name: "Marina Solano" };
+}
+
+function customerInitials(name: string): string {
+  return name
+    .replace(/[^a-zA-Z ]/g, "")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase() || "BC";
+}
+
 function isPrimaryProfileRestricted(): boolean {
   try {
+    const active = readActiveCustomer();
     const raw = window.localStorage.getItem("banc-admin:customers-v2");
     if (!raw) return false;
-    const list = JSON.parse(raw) as { name?: string; status?: string }[];
+    const list = JSON.parse(raw) as { id?: string; name?: string; email?: string; status?: string }[];
     if (!Array.isArray(list)) return false;
-    const marina = list.find((c) => c.name?.toLowerCase().includes("marina solano"));
-    return marina?.status === "Restricted";
+    const matched = list.find(
+      (c) =>
+        (active.id && c.id === active.id) ||
+        (active.email && c.email?.toLowerCase() === active.email.toLowerCase()) ||
+        c.name?.toLowerCase() === active.name.toLowerCase(),
+    );
+    return matched?.status === "Restricted";
   } catch {
     return false;
   }
 }
 
 export function Dashboard({ section }: { section: DashboardSection }) {
+  const [activeCustomer, setActiveCustomer] = useState<ActiveCustomer>(() => readActiveCustomer());
   const [isProfileLocked, setIsProfileLocked] = useState<boolean>(() => isPrimaryProfileRestricted());
 
   useEffect(() => {
-    const syncLock = () => setIsProfileLocked(isPrimaryProfileRestricted());
-    window.addEventListener("storage", syncLock);
-    window.addEventListener("focus", syncLock);
+    const syncAll = () => {
+      setActiveCustomer(readActiveCustomer());
+      setIsProfileLocked(isPrimaryProfileRestricted());
+      setAccounts(loadStored(ACCOUNTS_KEY, INITIAL_ACCOUNTS));
+      setTransactions(loadStored(TRANSACTIONS_KEY, INITIAL_TRANSACTIONS));
+    };
+    window.addEventListener("storage", syncAll);
+    window.addEventListener("focus", syncAll);
+    window.addEventListener("boc-db-hydrated", syncAll);
     return () => {
-      window.removeEventListener("storage", syncLock);
-      window.removeEventListener("focus", syncLock);
+      window.removeEventListener("storage", syncAll);
+      window.removeEventListener("focus", syncAll);
+      window.removeEventListener("boc-db-hydrated", syncAll);
     };
   }, []);
 
@@ -339,11 +379,11 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     <div className="flex h-full flex-col bg-white">
       <div className="flex items-center gap-3 border-b border-[#eef1f4] px-4 py-4">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b3450] font-display text-[13px] font-bold text-white">
-          MS
+          {customerInitials(activeCustomer.name)}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-[13px] font-bold text-[#12242f]">Marina Solano</p>
-          <p className="truncate text-[10.5px] text-[#7a8894]">Personal + Golden Coast Provisions</p>
+          <p className="truncate text-[13px] font-bold text-[#12242f]">{activeCustomer.name}</p>
+          <p className="truncate text-[10.5px] text-[#7a8894]">{activeCustomer.email ?? "Personal + Business Banking"}</p>
         </div>
       </div>
 
@@ -465,7 +505,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
             </h1>
             <p className="mt-3 text-[13.5px] leading-relaxed text-[#51606c]">
               Banc of California Client Services has temporarily restricted online access for{" "}
-              <strong className="text-[#12242f]">Marina Solano</strong>. Account balances, transfers, and wire
+              <strong className="text-[#12242f]">{activeCustomer.name}</strong>. Account balances, transfers, and wire
               initiation are paused until your profile is verified and restored.
             </p>
             <div className="mt-5 rounded-xl bg-[#f7f9fa] p-4 text-[12.5px] text-[#3c4c58]">
@@ -676,9 +716,9 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                 className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2.5 transition-colors hover:bg-[#f2f5f8]"
                 aria-label="Profile menu"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0b3450] font-display text-[11px] font-bold text-white">MS</span>
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0b3450] font-display text-[11px] font-bold text-white">{customerInitials(activeCustomer.name)}</span>
                 <span className="hidden text-left sm:block">
-                  <span className="block text-[12px] font-bold leading-tight text-[#12242f]">Marina Solano</span>
+                  <span className="block text-[12px] font-bold leading-tight text-[#12242f]">{activeCustomer.name}</span>
                   <span className="block text-[10px] leading-tight text-[#8a97a1]">Online Banking</span>
                 </span>
               </button>
@@ -894,6 +934,24 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           {section === "business-credit" && (
             <BusinessCreditView account={getAccount("business-credit")} transactions={getTransactions("business-credit")} onOpenModal={setModal} />
           )}
+          {String(section).startsWith("admin-") && (() => {
+            const customAcc = accounts.find((a) => a.id === section);
+            if (!customAcc) return null;
+            return customAcc.group === "business" ? (
+              <BusinessCheckingView
+                account={customAcc}
+                transactions={getTransactions(customAcc.id)}
+                onOpenModal={setModal}
+                onExecuteTransfer={executeTransfer}
+              />
+            ) : (
+              <PersonalCheckingView
+                account={customAcc}
+                transactions={getTransactions(customAcc.id)}
+                onOpenModal={setModal}
+              />
+            );
+          })()}
           {section === "commercial-loan" && (
             <CommercialLoanView account={getAccount("commercial-loan")} transactions={getTransactions("commercial-loan")} onOpenModal={setModal} />
           )}
