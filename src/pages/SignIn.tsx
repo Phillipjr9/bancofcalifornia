@@ -63,6 +63,58 @@ function isBusinessOnlyCustomer(customer: SignInCustomer): boolean {
   return customer.segment === "Business" || isJaneCustomer(customer);
 }
 
+type StoredAccount = {
+  id?: string;
+  group?: "personal" | "business";
+  name?: string;
+  shortName?: string;
+  subtitle?: string;
+};
+
+function normalizeBusinessCheckingAccount(customer: SignInCustomer) {
+  if (!isBusinessOnlyCustomer(customer)) return;
+  try {
+    const raw = window.localStorage.getItem("boc-accounts-v2");
+    if (!raw) return;
+    const list = JSON.parse(raw) as StoredAccount[];
+    if (!Array.isArray(list) || list.length === 0) return;
+
+    let changed = false;
+    const updated = list.map((acc) => {
+      if (acc.id !== "checking") return acc;
+
+      const next: StoredAccount = {
+        ...acc,
+        group: "business",
+        shortName: "Business Checking",
+      };
+
+      if (!acc.name || /checking/i.test(acc.name)) {
+        next.name = "Business Advantage Checking";
+      }
+      if (!acc.subtitle || /personal/i.test(acc.subtitle)) {
+        next.subtitle = "Business · Operating Account";
+      }
+
+      changed =
+        changed ||
+        acc.group !== next.group ||
+        acc.shortName !== next.shortName ||
+        acc.name !== next.name ||
+        acc.subtitle !== next.subtitle;
+
+      return next;
+    });
+
+    if (changed) {
+      window.localStorage.setItem("boc-accounts-v2", JSON.stringify(updated));
+      syncKeyToDatabase("boc-accounts-v2", updated);
+    }
+  } catch {
+    /* ignore storage parse errors */
+  }
+}
+
 function isCustomerRestricted(inputUserId: string): boolean {
   try {
     const raw = window.localStorage.getItem("banc-admin:customers-v2");
@@ -179,6 +231,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
               setErrors({ password: "Incorrect password for this account." });
               return;
             }
+            normalizeBusinessCheckingAccount(matchedCustomer);
             window.localStorage.setItem(
               "boc-active-customer",
               JSON.stringify({ id: matchedCustomer.id, name: matchedCustomer.name, email: matchedCustomer.email }),

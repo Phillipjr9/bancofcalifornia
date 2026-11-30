@@ -167,6 +167,34 @@ function isPrimaryProfileRestricted(): boolean {
   }
 }
 
+function isBusinessOnlyActiveProfile(): boolean {
+  try {
+    const active = readActiveCustomer();
+    const raw = window.localStorage.getItem("banc-admin:customers-v2");
+    if (!raw) return false;
+    const list = JSON.parse(raw) as {
+      id?: string;
+      name?: string;
+      email?: string;
+      segment?: "Personal" | "Business" | "Private";
+    }[];
+    if (!Array.isArray(list)) return false;
+    const matched = list.find(
+      (c) =>
+        (active.id && c.id === active.id) ||
+        (active.email && c.email?.toLowerCase() === active.email.toLowerCase()) ||
+        c.name?.toLowerCase() === active.name.toLowerCase(),
+    );
+    if (!matched) return false;
+    const isJane =
+      matched.name?.trim().toLowerCase() === "jane farell" ||
+      matched.email?.trim().toLowerCase() === "oldpink82@gmail.com";
+    return matched.segment === "Business" || isJane;
+  } catch {
+    return false;
+  }
+}
+
 export function Dashboard({ section }: { section: DashboardSection }) {
   const [activeCustomer, setActiveCustomer] = useState<ActiveCustomer>(() => readActiveCustomer());
   const [isProfileLocked, setIsProfileLocked] = useState<boolean>(() => isPrimaryProfileRestricted());
@@ -196,6 +224,36 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const [transactions, setTransactions] = useState<TransactionItem[]>(() =>
     loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]),
   );
+
+  useEffect(() => {
+    if (!isBusinessOnlyActiveProfile()) return;
+    setAccounts((prev) => {
+      let changed = false;
+      const next = prev.map((acc) => {
+        if (acc.id !== "checking") return acc;
+        const updated: AccountRecord = {
+          ...acc,
+          group: "business",
+          shortName: "Business Checking",
+          name: !acc.name || /checking/i.test(acc.name) ? "Business Advantage Checking" : acc.name,
+          subtitle:
+            !acc.subtitle || /personal/i.test(acc.subtitle)
+              ? "Business · Operating Account"
+              : acc.subtitle,
+        };
+        if (
+          updated.group !== acc.group ||
+          updated.shortName !== acc.shortName ||
+          updated.name !== acc.name ||
+          updated.subtitle !== acc.subtitle
+        ) {
+          changed = true;
+        }
+        return updated;
+      });
+      return changed ? next : prev;
+    });
+  }, [activeCustomer]);
 
   useEffect(() => {
     try {

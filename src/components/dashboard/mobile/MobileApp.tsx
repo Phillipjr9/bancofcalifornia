@@ -488,7 +488,7 @@ function HomeScreen({
             const value = isLoan || acc.id === "business-card" ? acc.balance : acc.available;
             const displayName =
               acc.id === "checking" && acc.group === "business"
-                ? "BUSINESS CHECKING-"
+                ? "BUSINESS ADVANTAGE CHECKING-"
                 : MOBILE_DISPLAY_NAMES[acc.id] ?? `${acc.name.toUpperCase()}-`;
             const balanceSub =
               acc.id === "cd" || acc.id === "savings" || isLoan || acc.id === "business-card"
@@ -592,7 +592,7 @@ function AccountScreen({
   const heroLabel = account.kind === "deposit" ? "Available Balance" : "Current Balance";
   const displayName =
     account.id === "checking" && account.group === "business"
-      ? "BUSINESS CHECKING-"
+      ? "BUSINESS ADVANTAGE CHECKING-"
       : MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
 
   const PAGE_SIZE = 5;

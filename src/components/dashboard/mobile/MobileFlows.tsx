@@ -7,6 +7,15 @@ import { UsersIcon } from "../DashboardIcons";
 import { FdicStrip, MobileBrandLockup } from "./MobileApp";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "../TransactionAnimations";
 
+function mobileAccountOptionLabel(account: AccountRecord): string {
+  if (account.id === "checking") {
+    return account.group === "business"
+      ? "BUSINESS ADVANTAGE CHECKING"
+      : "VALUE PERSONAL CHECKING";
+  }
+  return account.name.toUpperCase();
+}
+
 function getActiveCustomerProfile(): { name: string; email: string } {
   try {
     const raw = window.localStorage.getItem("boc-active-customer");
@@ -236,7 +245,7 @@ export function DepositScreen({
               >
                 {depositAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.id === "checking" ? "VALUE PERSONAL CHECKING" : a.name.toUpperCase()} ({a.mask})
+                    {mobileAccountOptionLabel(a)} ({a.mask})
                   </option>
                 ))}
               </select>
@@ -510,7 +519,7 @@ export function PaymentScreen({
                   >
                     {payFromAccounts.map((a) => (
                       <option key={a.id} value={a.id}>
-                        {a.id === "checking" ? "VALUE PERSONAL CHECKING" : a.name.toUpperCase()}
+                        {mobileAccountOptionLabel(a)}
                       </option>
                     ))}
                   </select>
@@ -975,7 +984,7 @@ export function AlertsScreen({
             >
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.id === "checking" ? "VALUE PERSONAL CHECKING" : a.name.toUpperCase()} ({a.mask})
+                  {mobileAccountOptionLabel(a)} ({a.mask})
                 </option>
               ))}
             </select>
