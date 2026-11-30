@@ -42,6 +42,7 @@ const VALID_SECTIONS: DashboardSection[] = [
   "business-card",
   "business-credit",
   "commercial-loan",
+  "payments",
   "settings",
 ];
 

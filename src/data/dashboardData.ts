@@ -21,7 +21,7 @@ export type AccountRecord = {
   openedDate?: string;
   apy?: number;
   apr?: number;
-  status: "Active" | "Auto-Sweep On" | "Locked Rate" | "Current";
+  status: "Active" | "Auto-Sweep On" | "Locked Rate" | "Current" | "Frozen";
   entityName?: string;
   monthlyFee: string;
 };
@@ -954,7 +954,7 @@ export const RELATIONSHIP_BANKERS = {
     title: "VP, Commercial Relationship Manager",
     office: "Santa Ana · Orange County Commercial Center",
     phone: "(949) 555-0194",
-    email: "e.morales@example.bancofcal.demo",
+    email: "e.morales@bancofcal.com",
     initials: "EM",
   },
   credit: {
@@ -962,7 +962,7 @@ export const RELATIONSHIP_BANKERS = {
     title: "SVP, Middle Market Credit & Lending",
     office: "Los Angeles · Downtown Financial District",
     phone: "(213) 555-0178",
-    email: "m.holloway@example.bancofcal.demo",
+    email: "m.holloway@bancofcal.com",
     initials: "MH",
   },
   cre: {
@@ -970,7 +970,7 @@ export const RELATIONSHIP_BANKERS = {
     title: "Managing Director, Commercial Real Estate",
     office: "Irvine Spectrum · CRE & SBA 504 Division",
     phone: "(949) 555-0162",
-    email: "v.chang@example.bancofcal.demo",
+    email: "v.chang@bancofcal.com",
     initials: "VC",
   },
 };

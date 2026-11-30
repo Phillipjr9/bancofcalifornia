@@ -182,6 +182,7 @@ export type AdminStaff = {
   branch: string;
   lastActive: string;
   status: "Online" | "Away" | "Offline";
+  permissions?: string[];
 };
 
 export const ADMIN_STAFF: AdminStaff[] = [
@@ -239,6 +240,6 @@ export const SYSTEM_STATUS = [
   { name: "Core banking API", status: "Operational", uptime: "99.99%" },
   { name: "Card authorization network", status: "Operational", uptime: "99.97%" },
   { name: "ACH & wire processing", status: "Operational", uptime: "99.95%" },
-  { name: "Mobile app services", status: "Degraded (demo)", uptime: "98.20%" },
+  { name: "Mobile app services", status: "Degraded", uptime: "98.20%" },
   { name: "Statement generation", status: "Operational", uptime: "99.90%" },
 ];

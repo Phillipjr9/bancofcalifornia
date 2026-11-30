@@ -113,7 +113,7 @@ export function Nav() {
 
                 <div className="border-t border-[#dddbdb] bg-[#f7f9fa] px-4 py-2.5">
                   <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#5b6770]">
-                    Interactive Demo Account Dashboards
+                    Online Banking Account Dashboards
                   </p>
                   <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-bold">
                     <a

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircleIcon, CloseIcon, ShieldIcon } from "../icons";
+import { CheckCircleIcon, CloseIcon } from "../icons";
 import { SendIcon } from "./DashboardIcons";
 
 type Message = {
@@ -162,7 +162,7 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
             <button
               type="submit"
               disabled={!draft.trim()}
-              aria-label="Send demo message"
+              aria-label="Send message"
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#007db6] text-white transition-all hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <SendIcon className="h-4.5 w-4.5" />
