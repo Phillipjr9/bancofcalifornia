@@ -36,6 +36,8 @@ function accountRealSvg(id: AccountRecord["id"]): string {
       return "/real/Commercial-Banking-Icon-tight.svg";
     case "commercial-loan":
       return "/real/Commercial-Banking-Icon-tight.svg";
+    default:
+      return "/real/funds-navy.svg";
   }
 }
 

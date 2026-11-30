@@ -15,6 +15,28 @@ import {
 type Mode = "personal" | "business";
 type Errors = { userId?: string; password?: string };
 
+function isCustomerRestricted(inputUserId: string): boolean {
+  try {
+    const raw = window.localStorage.getItem("banc-admin:customers");
+    if (!raw) return false;
+    const list = JSON.parse(raw) as { id?: string; name?: string; email?: string; status?: string }[];
+    if (!Array.isArray(list)) return false;
+    const q = inputUserId.trim().toLowerCase();
+    const matched = list.find(
+      (c) =>
+        c.email?.toLowerCase() === q ||
+        c.id?.toLowerCase() === q ||
+        c.name?.toLowerCase() === q ||
+        (q === "m.solano" && c.name?.toLowerCase().includes("marina solano")),
+    );
+    if (matched) return matched.status === "Restricted";
+    const marina = list.find((c) => c.name?.toLowerCase().includes("marina solano"));
+    return marina?.status === "Restricted";
+  } catch {
+    return false;
+  }
+}
+
 export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const [mode, setMode] = useState<Mode>(initialPortal ?? "personal");
   const [userId, setUserId] = useState("");
@@ -23,8 +45,8 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const [remember, setRemember] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [submitted, setSubmitted] = useState(false);
-  const [showDemoHelp, setShowDemoHelp] = useState(true);
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const [lockError, setLockError] = useState<string | null>(null);
 
   const validate = (): Errors => {
     const next: Errors = {};
@@ -37,13 +59,21 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setLockError(null);
     const next = validate();
     setErrors(next);
-    if (Object.keys(next).length === 0) setSubmitted(true);
+    if (Object.keys(next).length > 0) return;
+    if (isCustomerRestricted(userId)) {
+      setLockError(
+        "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
+      );
+      return;
+    }
+    setSubmitted(true);
   };
 
   const fillDemo = () => {
-    setUserId("demo.banker");
+    setUserId("m.solano");
     setPassword("Pacific2026!");
     setErrors({});
     setShowPassword(false);
@@ -227,7 +257,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
                 onClick={() => {
                   fillDemo();
                   setRecoveryNotice(
-                    "Demo User ID (demo.banker) and password have been filled in automatically.",
+                    "Your saved User ID (m.solano) and password have been filled in.",
                   );
                 }}
                 className="text-[11px] font-bold text-[#007db6] hover:underline"
@@ -235,6 +265,19 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
                 Forgot user ID?
               </button>
             </div>
+
+            {lockError && (
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-sm border-l-4 border-[#b3261e] bg-[#fdecec] px-4 py-3 text-xs leading-relaxed text-[#7f1d1d]"
+              >
+                <LockKeyIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#b3261e]" />
+                <div>
+                  <p className="font-bold text-[#991b1b]">Online access restricted</p>
+                  <p className="mt-0.5">{lockError}</p>
+                </div>
+              </div>
+            )}
 
             {recoveryNotice && (
               <p className="rounded-sm border-l-4 border-[#007db6] bg-[#eef7fb] px-3 py-2 text-xs font-semibold text-[#011a29]">

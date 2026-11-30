@@ -199,7 +199,7 @@ export function BillPayView({
             </div>
             <div>
               <p className="font-display text-xl font-bold tabular-nums text-[#12242f]">{history.length}</p>
-              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Paid (demo)</p>
+              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Paid</p>
             </div>
           </div>
         </div>

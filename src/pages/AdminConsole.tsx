@@ -45,9 +45,53 @@ import {
   SYSTEM_STATUS,
   WEEKLY_VOLUME,
   type AdminCustomer,
+  type AdminStaff,
   type AuditEntry,
 } from "../data/adminData";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
+
+type AccountTemplate = {
+  key: string;
+  name: string;
+  group: AccountRecord["group"];
+  kind: AccountRecord["kind"];
+  defaultBalance: number;
+};
+
+const ACCOUNT_TEMPLATES: AccountTemplate[] = [
+  { key: "personal-checking", name: "Personal Checking", group: "personal", kind: "deposit", defaultBalance: 5000 },
+  { key: "personal-savings", name: "High-Yield Savings", group: "personal", kind: "deposit", defaultBalance: 15000 },
+  { key: "personal-cd", name: "12-Month CD", group: "personal", kind: "deposit", defaultBalance: 25000 },
+  { key: "personal-mortgage", name: "Home Mortgage", group: "personal", kind: "loan", defaultBalance: 320000 },
+  { key: "business-checking", name: "Business Checking", group: "business", kind: "deposit", defaultBalance: 45000 },
+  { key: "business-mm", name: "Business Money Market", group: "business", kind: "deposit", defaultBalance: 85000 },
+  { key: "business-card", name: "BancEdge® Corporate Card", group: "business", kind: "credit", defaultBalance: 0 },
+  { key: "business-loc", name: "Business Line of Credit", group: "business", kind: "credit", defaultBalance: 0 },
+  { key: "commercial-loan", name: "Commercial Term Loan", group: "business", kind: "loan", defaultBalance: 150000 },
+];
+
+const DEFAULT_TEMPLATES_BY_SEGMENT: Record<AdminCustomer["segment"], string[]> = {
+  Personal: ["personal-checking", "personal-savings"],
+  Business: ["business-checking", "business-mm", "business-card"],
+  Private: ["personal-checking", "personal-savings", "personal-cd", "business-checking"],
+};
+
+const LIMITED_ADMIN_PERMISSIONS: { id: AdminSection; label: string }[] = [
+  { id: "customers", label: "Customers & KYC" },
+  { id: "accounts", label: "Accounts & Ledger" },
+  { id: "approvals", label: "Approvals & Positive Pay" },
+  { id: "cards", label: "Card Programs" },
+  { id: "rates", label: "Rates & Fees" },
+  { id: "staff", label: "Staff & Admins" },
+  { id: "audit", label: "Audit Log" },
+];
+
+const DEFAULT_PERMS_BY_ROLE: Record<Exclude<AdminStaff["role"], "System Admin">, AdminSection[]> = {
+  "Operations Manager": ["customers", "accounts", "approvals", "cards", "audit"],
+  "Compliance Officer": ["customers", "approvals", "audit"],
+  "Branch Manager": ["customers", "accounts", "cards"],
+  "Support Specialist": ["customers", "cards"],
+};
 
 const NAV_ITEMS: { id: AdminSection; label: string; icon: typeof GridIcon }[] = [
   { id: "overview", label: "Overview", icon: GridIcon },
@@ -82,6 +126,28 @@ function initials(name: string) {
     .toUpperCase();
 }
 
+const SHARED_ACCOUNTS_KEY = "boc-demo-accounts-v1";
+const SHARED_TRANSACTIONS_KEY = "boc-demo-transactions-v1";
+
+function readSharedState<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as T;
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeSharedState<T>(key: string, value: T) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Demo state remains available for the current session even if storage is unavailable.
+  }
+}
+
 function readDemoState<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(`banc-admin:${key}`);
@@ -111,22 +177,64 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
   const [segmentFilter, setSegmentFilter] = useState<"All" | "Personal" | "Business" | "Private">("All");
   const [accountKindFilter, setAccountKindFilter] = useState<"all" | "deposit" | "credit" | "loan">("all");
+  const [auditSeverityFilter, setAuditSeverityFilter] = useState<"all" | AuditEntry["severity"]>("all");
+  const [ledgerAccountFilter, setLedgerAccountFilter] = useState<string>("all");
 
   const [rates, setRates] = useState(() => readDemoState("draft-rates", { savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 }));
   const [publishedRates, setPublishedRates] = useState(() => readDemoState("rates", { savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 }));
   const [features, setFeatures] = useState(() => readDemoState("features", { zelle: true, positivePay: true, autoSweep: true, dualControl: true }));
 
-  const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readDemoState("admin-accounts", INITIAL_ACCOUNTS));
-  const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readDemoState("admin-transactions", INITIAL_TRANSACTIONS));
+  const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readSharedState(SHARED_ACCOUNTS_KEY, INITIAL_ACCOUNTS));
+  const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readSharedState(SHARED_TRANSACTIONS_KEY, INITIAL_TRANSACTIONS));
   const [showCreateAccount, setShowCreateAccount] = useState(false);
   const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: "2026-01-01", owner: "Marina Solano" });
+  const [adjustingAccount, setAdjustingAccount] = useState<AccountRecord | null>(null);
+  const [adjustAmount, setAdjustAmount] = useState("");
+  const [adjustDirection, setAdjustDirection] = useState<"credit" | "debit">("credit");
+  const [adjustMemo, setAdjustMemo] = useState("");
+
   const [historyStart, setHistoryStart] = useState("2026-01-01");
   const [historyEnd, setHistoryEnd] = useState("2026-02-26");
   const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("weekly");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
+  const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
 
   const [showCreateCustomer, setShowCreateCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: "", email: "", phone: "", city: "", segment: "Personal" as AdminCustomer["segment"] });
+  const [selectedNewAccountKeys, setSelectedNewAccountKeys] = useState<string[]>(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
+
+  const [showIssueCard, setShowIssueCard] = useState(false);
+  const [newCard, setNewCard] = useState({ holder: "", role: "", monthlyLimit: "5000" });
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editingCardLimit, setEditingCardLimit] = useState("");
+
+  const [showAddStaff, setShowAddStaff] = useState(false);
+  const [newStaff, setNewStaff] = useState<{
+    name: string;
+    email: string;
+    role: Exclude<AdminStaff["role"], "System Admin">;
+    branch: string;
+    permissions: AdminSection[];
+  }>({
+    name: "",
+    email: "",
+    role: "Operations Manager",
+    branch: "Los Angeles HQ",
+    permissions: DEFAULT_PERMS_BY_ROLE["Operations Manager"],
+  });
+  const [activeAdminId, setActiveAdminId] = useState<string>(() => readDemoState("active-admin-id", "STF-01"));
+
+  const activeAdmin = staff.find((s) => s.id === activeAdminId) ?? staff[0];
+  const isSuperAdmin = activeAdmin?.role === "System Admin";
+  const canAccess = (sec: AdminSection): boolean => {
+    if (sec === "overview" || isSuperAdmin) return true;
+    const perms =
+      activeAdmin?.permissions ??
+      (activeAdmin?.role && activeAdmin.role !== "System Admin"
+        ? DEFAULT_PERMS_BY_ROLE[activeAdmin.role]
+        : []);
+    return perms.includes(sec);
+  };
 
   const pendingCount =
     approvals.filter((a) => a.status === "pending").length +
@@ -145,7 +253,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       {
         id: `AUD-${9100 + prev.length}`,
         time: "Just now",
-        actor: "Alex Mercer",
+        actor: activeAdmin?.name ?? "Alex Mercer",
         action,
         detail,
         severity,
@@ -230,6 +338,31 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       return;
     }
     const id = `CUS-${1000 + customers.length + 1}`;
+    const chosenTemplates = ACCOUNT_TEMPLATES.filter((t) => selectedNewAccountKeys.includes(t.key));
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const provisionedAccounts: AccountRecord[] = chosenTemplates.map((tpl, idx) => ({
+      id: `admin-${Date.now()}-${idx}` as AccountRecord["id"],
+      group: tpl.group,
+      kind: tpl.kind,
+      name: tpl.name,
+      shortName: tpl.name,
+      subtitle: `${newCustomer.name.trim()} · Banc of California`,
+      mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
+      fullAccountNumber: `4028${Math.floor(100000 + Math.random() * 900000)}`,
+      routingNumber: "122238200",
+      balance: tpl.defaultBalance,
+      available: tpl.kind === "credit" ? 25000 : tpl.defaultBalance,
+      creditLimit: tpl.kind === "credit" ? 25000 : undefined,
+      status: "Active",
+      entityName: newCustomer.name.trim(),
+      openedDate: todayIso,
+      monthlyFee: "$0.00 / mo",
+    }));
+
+    const totalDepositBalance = provisionedAccounts
+      .filter((a) => a.kind === "deposit")
+      .reduce((sum, a) => sum + a.balance, 0);
+
     const customer: AdminCustomer = {
       id,
       name: newCustomer.name.trim(),
@@ -238,16 +371,23 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       phone: newCustomer.phone.trim() || "Not provided",
       city: newCustomer.city.trim() || "Not provided",
       since: "Just now",
-      accounts: 0,
-      balance: 0,
+      accounts: provisionedAccounts.length,
+      balance: totalDepositBalance,
       kyc: "Pending",
       status: "Active",
     };
     setCustomers((prev) => [customer, ...prev]);
+    if (provisionedAccounts.length > 0) {
+      setAdminAccounts((prev) => [...provisionedAccounts, ...prev]);
+    }
     setNewCustomer({ name: "", email: "", phone: "", city: "", segment: "Personal" });
+    setSelectedNewAccountKeys(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
     setShowCreateCustomer(false);
-    pushAudit("Customer created", `${customer.name} (${customer.id}) created with pending KYC status.`);
-    notify(`${customer.name} was created.`);
+    pushAudit(
+      "Customer created",
+      `${customer.name} (${customer.id}) created with ${provisionedAccounts.length} provisioned account(s): ${chosenTemplates.map((t) => t.name).join(", ") || "none"}.`,
+    );
+    notify(`${customer.name} created with ${provisionedAccounts.length} account(s).`);
   };
 
   const toggleStaffStatus = (id: string) => {
@@ -261,8 +401,20 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const createBackdatedAccount = () => {
     const balance = Number(newAccount.balance);
-    if (!newAccount.name.trim() || !Number.isFinite(balance) || balance < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(newAccount.openedDate)) {
-      notify("Enter a valid name, balance, and opening date.");
+    const opened = new Date(`${newAccount.openedDate}T12:00:00Z`);
+    const now = new Date();
+    const tenYearsAgo = new Date(now);
+    tenYearsAgo.setUTCFullYear(now.getUTCFullYear() - 10);
+    if (
+      !newAccount.name.trim() ||
+      !Number.isFinite(balance) ||
+      balance < 0 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(newAccount.openedDate) ||
+      Number.isNaN(+opened) ||
+      opened > now ||
+      opened < tenYearsAgo
+    ) {
+      notify("Enter a valid name, balance, and opening date within the past 10 years.");
       return;
     }
     const id = `admin-${Date.now()}`;
@@ -272,9 +424,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       kind: newAccount.kind,
       name: newAccount.name.trim(),
       shortName: newAccount.name.trim(),
-      subtitle: `${newAccount.owner} · Admin-created account`,
+      subtitle: `${newAccount.owner} · Banc of California`,
       mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
-      fullAccountNumber: `ADM-${Math.floor(100000000 + Math.random() * 900000000)}`,
+      fullAccountNumber: `4028${Math.floor(100000 + Math.random() * 900000)}`,
       routingNumber: "122238200",
       balance,
       available: balance,
@@ -290,45 +442,271 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     notify("Backdated account created.");
   };
 
+  const applyHistoryPreset = (years: number) => {
+    const end = new Date();
+    const start = new Date(end);
+    if (years === 0) {
+      start.setUTCDate(start.getUTCDate() - 30);
+    } else {
+      start.setUTCFullYear(start.getUTCFullYear() - years);
+    }
+    setHistoryStart(start.toISOString().slice(0, 10));
+    setHistoryEnd(end.toISOString().slice(0, 10));
+  };
+
   const generateBackdatedHistory = () => {
+    if (!isSuperAdmin) {
+      notify("Only Super Admin can inject multi-year ledger history.");
+      return;
+    }
     const start = new Date(`${historyStart}T12:00:00Z`);
     const end = new Date(`${historyEnd}T12:00:00Z`);
-    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > new Date()) {
+    const now = new Date();
+    const rangeDays = Math.round((+end - +start) / (1000 * 60 * 60 * 24));
+    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > now) {
       notify("Choose a valid date range ending today or earlier.");
       return;
     }
-    const eligible = adminAccounts.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
-    if (eligible.length === 0) {
-      notify("Create an account before generating history.");
+    if (rangeDays > 1830) {
+      notify("Maximum ledger injection range is 5 years (1,830 days).");
       return;
     }
+    const pool =
+      historyTargetAccount === "all"
+        ? adminAccounts
+        : adminAccounts.filter((a) => a.id === historyTargetAccount);
+    const eligible = pool.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
+    if (eligible.length === 0) {
+      notify("No eligible account was open on or before the selected end date.");
+      return;
+    }
+    const depositMerchants = [
+      { merchant: "Direct Deposit · Payroll", category: "Payroll", memo: "ACH Direct Deposit" },
+      { merchant: "ACH Credit · Client Settlement", category: "Deposits", memo: "Electronic Settlement" },
+      { merchant: "Merchant Services Settlement", category: "Deposits", memo: "Daily Batch Settlement" },
+    ];
+    const purchaseMerchants = [
+      { merchant: "Whole Foods Market", category: "Groceries", memo: "POS Debit Card Purchase" },
+      { merchant: "Chevron Station #412", category: "Fuel & Transit", memo: "POS Debit Card Purchase" },
+      { merchant: "Pacific Coast Roasters", category: "Dining", memo: "Card Purchase · Irvine CA" },
+      { merchant: "Southern California Edison", category: "Utilities", memo: "Recurring Utility Payment" },
+      { merchant: "Amazon Marketplace", category: "Retail", memo: "Online Debit Purchase" },
+      { merchant: "Trader Joe's #148", category: "Groceries", memo: "POS Debit Card Purchase" },
+    ];
     const stepDays = historyCadence === "daily" ? 1 : historyCadence === "weekly" ? 7 : historyCadence === "monthly" ? 30 : 365;
+    const maxEvents = 10000;
     const generated: TransactionItem[] = [];
-    for (let cursor = new Date(start), eventIndex = 0; cursor <= end && generated.length < 2500; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
-      for (let slot = 0; slot < historyPerPeriod && generated.length < 2500; slot++) {
+    for (let cursor = new Date(start), eventIndex = 0; cursor <= end && generated.length < maxEvents; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
+      for (let slot = 0; slot < historyPerPeriod && generated.length < maxEvents; slot++) {
         const account = eligible[eventIndex % eligible.length];
         const opening = account.openedDate ? new Date(`${account.openedDate}T12:00:00Z`) : null;
         if (opening && cursor < opening) continue;
         const purchase = Math.round((12 + ((eventIndex * 37 + slot * 19) % 174) + slot * 0.25) * 100) / 100;
         const isDeposit = (eventIndex + slot) % 3 === 0;
         const amount = isDeposit ? purchase * 10 : -purchase;
+        const template = isDeposit
+          ? depositMerchants[(eventIndex + slot) % depositMerchants.length]
+          : purchaseMerchants[(eventIndex + slot) % purchaseMerchants.length];
         generated.push({
-          id: `adm-tx-${Date.now()}-${eventIndex}-${slot}`,
+          id: `tx-hist-${Date.now()}-${eventIndex}-${slot}`,
           accountId: account.id,
           date: cursor.toISOString().slice(0, 10),
-          merchant: isDeposit ? "Admin Injected Payroll Deposit" : "Admin Injected Merchant Purchase",
-          category: isDeposit ? "Income" : "Simulated Purchase",
+          merchant: template.merchant,
+          category: template.category,
           method: isDeposit ? "ACH" : "Debit Card",
           amount,
           status: "Posted",
-          reference: `ADM-${Math.floor(100000 + Math.random() * 900000)}`,
-          memo: `Generated ${historyCadence} ledger activity`,
+          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+          memo: template.memo,
         });
       }
     }
     setAdminTransactions((prev) => [...generated, ...prev]);
     pushAudit("Ledger history injected", `${generated.length} backdated transaction(s) generated from ${historyStart} through ${historyEnd} at ${historyCadence} cadence.`);
     notify(`${generated.length} ledger transactions generated.`);
+  };
+
+  const updateCustomerKyc = (id: string, kyc: AdminCustomer["kyc"]) => {
+    const c = customers.find((x) => x.id === id);
+    if (!c) return;
+    setCustomers((prev) => prev.map((x) => (x.id === id ? { ...x, kyc } : x)));
+    if (selectedCustomer?.id === id) setSelectedCustomer({ ...c, kyc });
+    pushAudit(
+      kyc === "Verified" ? "KYC verified" : "KYC flagged for review",
+      `${c.name} (${c.id}) KYC status updated to ${kyc}.`,
+      kyc === "Review" ? "warning" : "info",
+    );
+    notify(`${c.name} KYC set to ${kyc}.`);
+  };
+
+  const toggleAccountStatus = (id: AccountRecord["id"]) => {
+    const acc = adminAccounts.find((a) => a.id === id);
+    if (!acc) return;
+    const nextStatus = acc.status === "Active" ? "Frozen" : "Active";
+    setAdminAccounts((prev) => prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)));
+    pushAudit(
+      nextStatus === "Frozen" ? "Account frozen" : "Account reopened",
+      `${acc.name} (${acc.mask}) status changed to ${nextStatus}.`,
+      nextStatus === "Frozen" ? "warning" : "info",
+    );
+    notify(`${acc.name} is now ${nextStatus}.`);
+  };
+
+  const submitBalanceAdjustment = () => {
+    if (!adjustingAccount) return;
+    const amt = Number(adjustAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      notify("Enter a valid positive adjustment amount.");
+      return;
+    }
+    const signed = adjustDirection === "credit" ? amt : -amt;
+    const memo = adjustMemo.trim() || (adjustDirection === "credit" ? "Account credit posting" : "Account debit posting");
+    setAdminAccounts((prev) =>
+      prev.map((a) =>
+        a.id === adjustingAccount.id
+          ? { ...a, balance: Math.max(0, a.balance + signed), available: Math.max(0, a.available + signed) }
+          : a,
+      ),
+    );
+    const tx: TransactionItem = {
+      id: `tx-adj-${Date.now()}`,
+      accountId: adjustingAccount.id,
+      date: new Date().toISOString().slice(0, 10),
+      merchant: adjustDirection === "credit" ? "Account Credit Adjustment" : "Account Debit Adjustment",
+      category: "Adjustment",
+      method: "ACH",
+      amount: signed,
+      status: "Posted",
+      reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+      memo,
+    };
+    setAdminTransactions((prev) => [tx, ...prev]);
+    pushAudit(
+      `Account ${adjustDirection} posted`,
+      `${adjustingAccount.name} (${adjustingAccount.mask}) ${adjustDirection === "credit" ? "+" : "-"}${formatCurrency(amt)} · ${memo}`,
+      adjustDirection === "debit" ? "warning" : "info",
+    );
+    notify(`${adjustDirection === "credit" ? "Credited" : "Debited"} ${formatCurrency(amt)} on ${adjustingAccount.name}.`);
+    setAdjustingAccount(null);
+    setAdjustAmount("");
+    setAdjustMemo("");
+  };
+
+  const saveCardLimit = (id: string) => {
+    const limit = Number(editingCardLimit);
+    if (!Number.isFinite(limit) || limit < 500) {
+      notify("Enter a monthly cap of at least $500.");
+      return;
+    }
+    const card = cards.find((c) => c.id === id);
+    if (!card) return;
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, monthlyLimit: limit } : c)));
+    pushAudit("Card spend cap updated", `${card.holder} (•••• ${card.last4}) monthly cap changed from ${formatCurrency(card.monthlyLimit)} to ${formatCurrency(limit)}.`);
+    notify(`Updated ${card.holder}'s cap to ${formatCurrency(limit)}.`);
+    setEditingCardId(null);
+    setEditingCardLimit("");
+  };
+
+  const issueEmployeeCard = () => {
+    const limit = Number(newCard.monthlyLimit);
+    if (!newCard.holder.trim() || !newCard.role.trim() || !Number.isFinite(limit) || limit < 500) {
+      notify("Enter holder name, role, and a cap of at least $500.");
+      return;
+    }
+    const last4 = String(Math.floor(1000 + Math.random() * 9000));
+    const card: EmployeeCard = {
+      id: `ec-${Date.now()}`,
+      holder: newCard.holder.trim(),
+      role: newCard.role.trim(),
+      last4,
+      monthlyLimit: limit,
+      monthSpend: 0,
+      frozen: false,
+    };
+    setCards((prev) => [card, ...prev]);
+    pushAudit("Employee card issued", `${card.holder} (${card.role}) issued BancEdge® card •••• ${last4} with ${formatCurrency(limit)} monthly cap.`);
+    notify(`Issued card •••• ${last4} for ${card.holder}.`);
+    setNewCard({ holder: "", role: "", monthlyLimit: "5000" });
+    setShowIssueCard(false);
+  };
+
+  const addStaffMember = () => {
+    if (!newStaff.name.trim() || !newStaff.email.trim()) {
+      notify("Enter staff name and email.");
+      return;
+    }
+    const member: AdminStaff = {
+      id: `STF-${100 + staff.length + 1}`,
+      name: newStaff.name.trim(),
+      email: newStaff.email.trim(),
+      role: newStaff.role,
+      branch: newStaff.branch.trim() || "Los Angeles HQ",
+      status: "Online",
+      lastActive: "Just now",
+      permissions: newStaff.permissions,
+    };
+    setStaff((prev) => [member, ...prev]);
+    pushAudit(
+      "Limited admin created",
+      `${member.name} (${member.role}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}.`,
+    );
+    notify(`Limited admin ${member.name} created.`);
+    setNewStaff({
+      name: "",
+      email: "",
+      role: "Operations Manager",
+      branch: "Los Angeles HQ",
+      permissions: DEFAULT_PERMS_BY_ROLE["Operations Manager"],
+    });
+    setShowAddStaff(false);
+  };
+
+  const updateStaffRole = (id: string, role: AdminStaff["role"]) => {
+    const member = staff.find((s) => s.id === id);
+    if (!member || member.role === role) return;
+    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, role } : s)));
+    pushAudit("Staff role changed", `${member.name} role updated from ${member.role} to ${role}.`);
+    notify(`${member.name} is now ${role}.`);
+  };
+
+  const exportAuditCsv = () => {
+    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const rows = [
+      ["ID", "Time", "Actor", "Action", "Detail", "Severity"].join(","),
+      ...filteredAudit.map((e) => [e.id, e.time, e.actor, e.action, e.detail, e.severity].map(esc).join(",")),
+    ];
+    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "banc-of-california-audit-log.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(`Exported ${filteredAudit.length} audit entries to CSV.`);
+  };
+
+  const resetAdminDemo = () => {
+    try {
+      const keys = ["customers", "approvals", "exceptions", "cards", "audit", "staff", "draft-rates", "rates", "features"];
+      keys.forEach((k) => window.localStorage.removeItem(`banc-admin:${k}`));
+      window.localStorage.removeItem(SHARED_ACCOUNTS_KEY);
+      window.localStorage.removeItem(SHARED_TRANSACTIONS_KEY);
+    } catch {
+      /* ignore */
+    }
+    setCustomers(ADMIN_CUSTOMERS);
+    setApprovals(INITIAL_BUSINESS_APPROVALS);
+    setExceptions(INITIAL_POSITIVE_PAY);
+    setCards(INITIAL_EMPLOYEE_CARDS);
+    setAudit(SEED_AUDIT);
+    setStaff(ADMIN_STAFF);
+    setRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
+    setPublishedRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
+    setFeatures({ zelle: true, positivePay: true, autoSweep: true, dualControl: true });
+    setAdminAccounts(INITIAL_ACCOUNTS);
+    setAdminTransactions(INITIAL_TRANSACTIONS);
+    setSelectedCustomer(null);
+    notify("Account and operations data reset to defaults.");
   };
 
   /* ------------------------------ derived ------------------------------ */
@@ -349,11 +727,50 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       if (!q) return true;
       return `${a.name} ${a.mask} ${a.entityName ?? ""}`.toLowerCase().includes(q);
     });
-  }, [query, accountKindFilter]);
+  }, [adminAccounts, query, accountKindFilter]);
 
-  const totalDeposits = INITIAL_ACCOUNTS.filter((a) => a.kind === "deposit").reduce((s, a) => s + a.balance, 0);
-  const totalCredit = INITIAL_ACCOUNTS.filter((a) => a.kind === "credit").reduce((s, a) => s + a.balance, 0);
-  const totalLoans = INITIAL_ACCOUNTS.filter((a) => a.kind === "loan").reduce((s, a) => s + a.balance, 0);
+  const filteredTransactions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return adminTransactions.filter((t) => {
+      if (ledgerAccountFilter !== "all" && t.accountId !== ledgerAccountFilter) return false;
+      if (!q) return true;
+      return `${t.merchant} ${t.category} ${t.method} ${t.reference} ${t.memo ?? ""} ${t.date}`.toLowerCase().includes(q);
+    });
+  }, [adminTransactions, query, ledgerAccountFilter]);
+
+  const filteredCards = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return cards;
+    return cards.filter((c) => `${c.holder} ${c.role} ${c.last4}`.toLowerCase().includes(q));
+  }, [cards, query]);
+
+  const filteredStaff = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return staff;
+    return staff.filter((s) => `${s.name} ${s.email} ${s.role} ${s.branch}`.toLowerCase().includes(q));
+  }, [staff, query]);
+
+  const filteredAudit = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return audit.filter((e) => {
+      if (auditSeverityFilter !== "all" && e.severity !== auditSeverityFilter) return false;
+      if (!q) return true;
+      return `${e.action} ${e.detail} ${e.actor} ${e.time} ${e.severity}`.toLowerCase().includes(q);
+    });
+  }, [audit, query, auditSeverityFilter]);
+
+  const totalDeposits = useMemo(
+    () => adminAccounts.filter((a) => a.kind === "deposit").reduce((s, a) => s + a.balance, 0),
+    [adminAccounts]
+  );
+  const totalCredit = useMemo(
+    () => adminAccounts.filter((a) => a.kind === "credit").reduce((s, a) => s + a.balance, 0),
+    [adminAccounts]
+  );
+  const totalLoans = useMemo(
+    () => adminAccounts.filter((a) => a.kind === "loan").reduce((s, a) => s + a.balance, 0),
+    [adminAccounts]
+  );
 
   /* ------------------------------ effects ------------------------------ */
 
@@ -363,11 +780,27 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   useEffect(() => writeDemoState("cards", cards), [cards]);
   useEffect(() => writeDemoState("audit", audit), [audit]);
   useEffect(() => writeDemoState("staff", staff), [staff]);
+  useEffect(() => writeDemoState("active-admin-id", activeAdminId), [activeAdminId]);
   useEffect(() => writeDemoState("draft-rates", rates), [rates]);
   useEffect(() => writeDemoState("rates", publishedRates), [publishedRates]);
   useEffect(() => writeDemoState("features", features), [features]);
-  useEffect(() => writeDemoState("admin-accounts", adminAccounts), [adminAccounts]);
-  useEffect(() => writeDemoState("admin-transactions", adminTransactions), [adminTransactions]);
+  useEffect(() => writeSharedState(SHARED_ACCOUNTS_KEY, adminAccounts), [adminAccounts]);
+  useEffect(() => writeSharedState(SHARED_TRANSACTIONS_KEY, adminTransactions), [adminTransactions]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (selectedCustomer) setSelectedCustomer(null);
+      else if (adjustingAccount) setAdjustingAccount(null);
+      else if (showCreateAccount) setShowCreateAccount(false);
+      else if (showCreateCustomer) setShowCreateCustomer(false);
+      else if (showIssueCard) setShowIssueCard(false);
+      else if (showAddStaff) setShowAddStaff(false);
+      else if (editingCardId) setEditingCardId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedCustomer, adjustingAccount, showCreateAccount, showCreateCustomer, showIssueCard, showAddStaff, editingCardId]);
 
   /* ------------------------------ render ------------------------------ */
 
@@ -386,7 +819,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
           </div>
 
           <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Admin sections">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.filter((item) => canAccess(item.id)).map((item) => {
               const active = section === item.id;
               return (
                 <button
@@ -428,22 +861,53 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 <LandmarkIcon className="h-4.5 w-4.5 text-[#7ed3f2]" />
                 Public website
               </a>
+              <button
+                type="button"
+                onClick={resetAdminDemo}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <SlidersIcon className="h-4.5 w-4.5 text-[#7ed3f2]" />
+                Reset data
+              </button>
             </div>
           </nav>
 
           <div className="border-t border-white/10 p-4">
             <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#007db6] font-display text-[12px] font-bold text-white">
-                AM
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#007db6] font-display text-[12px] font-bold text-white">
+                {initials(activeAdmin?.name ?? "Alex Mercer")}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-bold">Alex Mercer</p>
-                <p className="truncate text-[10.5px] text-[#7ed3f2]">System Administrator</p>
+                <p className="truncate text-[12.5px] font-bold">{activeAdmin?.name ?? "Alex Mercer"}</p>
+                <p className="truncate text-[10.5px] text-[#7ed3f2]">
+                  {isSuperAdmin ? "Super Admin" : `Limited · ${activeAdmin?.role}`}
+                </p>
               </div>
               <a href="#/signin" aria-label="Sign out" className="text-white/60 transition-colors hover:text-white">
                 <LogOutIcon className="h-4.5 w-4.5" />
               </a>
             </div>
+            <label className="mt-3 block">
+              <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-white/45">
+                Active admin session
+              </span>
+              <select
+                value={activeAdminId}
+                onChange={(e) => {
+                  setActiveAdminId(e.target.value);
+                  navigate(adminHref("overview"));
+                }}
+                className="mt-1 block w-full rounded-lg border border-white/15 bg-[#042a42] px-2.5 py-1.5 text-[11.5px] font-semibold text-white focus:border-[#30bced] focus:outline-none"
+              >
+                {staff
+                  .filter((s) => s.status !== "Offline")
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.role === "System Admin" ? "Super Admin" : s.role})
+                    </option>
+                  ))}
+              </select>
+            </label>
           </div>
         </aside>
 
@@ -513,6 +977,32 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
           <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6">
             <div key={section} className="anim-section">
+            {!canAccess(section) ? (
+              <div className="mx-auto max-w-lg rounded-2xl border border-[#f0c4c2] bg-white p-8 text-center shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#fdecec] text-[#b3261e]">
+                  <ShieldIcon className="h-6 w-6" />
+                </div>
+                <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.14em] text-[#b3261e]">
+                  Permission Required
+                </p>
+                <h2 className="mt-1 font-display text-[19px] font-bold text-[#12242f]">
+                  Restricted to Super Admin
+                </h2>
+                <p className="mt-2 text-[13px] text-[#51606c]">
+                  Your current session (<strong className="text-[#12242f]">{activeAdmin?.name}</strong> ·{" "}
+                  {activeAdmin?.role}) does not include permission for{" "}
+                  <strong className="text-[#12242f]">{SECTION_META[section].title}</strong>.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate(adminHref("overview"))}
+                  className="mt-5 rounded-full bg-[#007db6] px-5 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                >
+                  Return to Overview
+                </button>
+              </div>
+            ) : (
+            <>
             {section === "overview" && (
               <OverviewSection
                 pendingCount={pendingCount}
@@ -605,7 +1095,16 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                             </Badge>
                           </td>
                           <td className="px-5 py-3.5">
-                            <div className="flex justify-end gap-1.5">
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              {c.kyc !== "Verified" && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateCustomerKyc(c.id, "Verified")}
+                                  className="rounded-full bg-[#e9f7ef] px-3 py-1 text-[10.5px] font-bold text-[#1e7b45] transition-colors hover:bg-[#d8f0e0]"
+                                >
+                                  Verify KYC
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setSelectedCustomer(c)}
@@ -643,7 +1142,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 {showCreateCustomer && (
                   <div className="mt-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                     <h3 className="font-display text-[15px] font-bold text-[#12242f]">Create new customer</h3>
-                    <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3.5">
+                    <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-3.5 sm:grid-cols-2">
                       <div>
                         <label htmlFor="new-customer-name" className="text-[12px] font-semibold text-[#3c4c58]">
                           Name
@@ -700,20 +1199,79 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                         />
                       </div>
 
-                      <div className="col-span-2">
+                      <div className="sm:col-span-2">
                         <label htmlFor="new-customer-segment" className="text-[12px] font-semibold text-[#3c4c58]">
-                          Segment
+                          Segment (auto-selects recommended accounts)
                         </label>
                         <select
                           id="new-customer-segment"
                           value={newCustomer.segment}
-                          onChange={(e) => setNewCustomer({ ...newCustomer, segment: e.target.value as AdminCustomer["segment"] })}
+                          onChange={(e) => {
+                            const seg = e.target.value as AdminCustomer["segment"];
+                            setNewCustomer({ ...newCustomer, segment: seg });
+                            setSelectedNewAccountKeys(DEFAULT_TEMPLATES_BY_SEGMENT[seg]);
+                          }}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
                         >
                           <option value="Personal">Personal</option>
                           <option value="Business">Business</option>
                           <option value="Private">Private</option>
                         </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between">
+                          <p className="text-[12px] font-semibold text-[#3c4c58]">
+                            Accounts to provision automatically ({selectedNewAccountKeys.length} selected)
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedNewAccountKeys(DEFAULT_TEMPLATES_BY_SEGMENT[newCustomer.segment])}
+                            className="text-[11px] font-bold text-[#007db6] hover:underline"
+                          >
+                            Reset to {newCustomer.segment} defaults
+                          </button>
+                        </div>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                          {ACCOUNT_TEMPLATES.map((tpl) => {
+                            const checked = selectedNewAccountKeys.includes(tpl.key);
+                            return (
+                              <label
+                                key={tpl.key}
+                                className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-[12px] transition-colors ${
+                                  checked
+                                    ? "border-[#007db6] bg-[#f2f9fd]"
+                                    : "border-[#e2e7ec] bg-white hover:border-[#b9c8d4]"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedNewAccountKeys((prev) =>
+                                      prev.includes(tpl.key) ? prev.filter((k) => k !== tpl.key) : [...prev, tpl.key],
+                                    )
+                                  }
+                                  className="mt-0.5 h-4 w-4 rounded border-[#cdd7de] text-[#007db6] focus:ring-[#007db6]"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-bold text-[#12242f]">{tpl.name}</p>
+                                  <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-[#7a8894]">
+                                    <span className="capitalize">{tpl.group}</span>
+                                    <span>·</span>
+                                    <span className="capitalize">{tpl.kind}</span>
+                                    {tpl.defaultBalance > 0 && (
+                                      <>
+                                        <span>·</span>
+                                        <span className="font-semibold text-[#3c4c58]">{formatCurrency(tpl.defaultBalance)}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
@@ -857,9 +1415,66 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 <SectionHeader
                   title="BancEdge® card programs"
                   sub="Employee purchasing cards, spend caps, and instant freeze controls"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setShowIssueCard(true)}
+                      className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                    >
+                      + Issue card
+                    </button>
+                  }
                 />
+
+                {showIssueCard && (
+                  <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="font-display text-[15px] font-bold text-[#12242f]">Issue employee card</h3>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Cardholder name
+                        <input
+                          type="text"
+                          value={newCard.holder}
+                          onChange={(e) => setNewCard({ ...newCard, holder: e.target.value })}
+                          placeholder="e.g. Jordan Reyes"
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]"
+                        />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Role / department
+                        <input
+                          type="text"
+                          value={newCard.role}
+                          onChange={(e) => setNewCard({ ...newCard, role: e.target.value })}
+                          placeholder="e.g. Operations Lead"
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]"
+                        />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Monthly spend cap ($)
+                        <input
+                          type="number"
+                          min={500}
+                          step={250}
+                          value={newCard.monthlyLimit}
+                          onChange={(e) => setNewCard({ ...newCard, monthlyLimit: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]"
+                        />
+                      </label>
+                    </div>
+                    <div className="mt-4 flex gap-2">
+                      <button type="button" onClick={issueEmployeeCard} className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white hover:bg-[#00608c]">
+                        Issue card
+                      </button>
+                      <button type="button" onClick={() => setShowIssueCard(false)} className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c]">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="mb-6 grid gap-4 sm:grid-cols-3">
-                  <StatCard label="Active employee cards" value={String(cards.filter((c) => !c.frozen).length + 21)} sub="25 total incl. virtual cards" icon={<AwardIcon className="h-4.5 w-4.5" />} />
+                  <StatCard label="Active employee cards" value={String(cards.filter((c) => !c.frozen).length + 21)} sub={`${cards.length + 21} total incl. virtual cards`} icon={<AwardIcon className="h-4.5 w-4.5" />} />
                   <StatCard
                     label="Spend this cycle"
                     value={formatCurrency(cards.reduce((s, c) => s + c.monthSpend, 0))}
@@ -870,8 +1485,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
-                  {cards.map((c) => {
+                  {filteredCards.map((c) => {
                     const pct = Math.min(100, Math.round((c.monthSpend / c.monthlyLimit) * 100));
+                    const isEditing = editingCardId === c.id;
                     return (
                       <div
                         key={c.id}
@@ -889,11 +1505,39 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           </span>
                         </div>
                         <div className="mt-4">
-                          <div className="flex justify-between text-[11.5px]">
+                          <div className="flex items-center justify-between text-[11.5px]">
                             <span className="font-semibold tabular-nums text-[#12242f]">
                               {formatCurrency(c.monthSpend)} spent
                             </span>
-                            <span className="text-[#7a8894]">cap {formatCurrency(c.monthlyLimit)}</span>
+                            {isEditing ? (
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={500}
+                                  step={250}
+                                  value={editingCardLimit}
+                                  onChange={(e) => setEditingCardLimit(e.target.value)}
+                                  className="w-24 rounded border border-[#007db6] px-2 py-0.5 text-[11.5px] font-semibold"
+                                />
+                                <button type="button" onClick={() => saveCardLimit(c.id)} className="rounded-full bg-[#007db6] px-2.5 py-0.5 text-[10px] font-bold text-white">
+                                  Save
+                                </button>
+                                <button type="button" onClick={() => setEditingCardId(null)} className="text-[10px] font-semibold text-[#7a8894]">
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCardId(c.id);
+                                  setEditingCardLimit(String(c.monthlyLimit));
+                                }}
+                                className="text-[#007db6] hover:underline"
+                              >
+                                cap {formatCurrency(c.monthlyLimit)} · Edit
+                              </button>
+                            )}
                           </div>
                           <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#e8eef3]">
                             <div
@@ -1078,7 +1722,106 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
             {section === "staff" && (
               <>
-                <SectionHeader title="Staff administration" sub={`${staff.length} staff identities · access changes are recorded in the audit log`} />
+                <SectionHeader
+                  title="Staff & Limited Admins"
+                  sub={`${filteredStaff.length} staff identities · Super Admins can provision Limited Admins with scoped permissions`}
+                  action={
+                    isSuperAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddStaff(true)}
+                        className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                      >
+                        + Create Limited Admin
+                      </button>
+                    ) : undefined
+                  }
+                />
+
+                {showAddStaff && isSuperAdmin && (
+                  <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="font-display text-[15px] font-bold text-[#12242f]">Create Limited Admin</h3>
+                    <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                      Assign a role and choose the exact console sections this limited admin can access.
+                    </p>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Full name
+                        <input type="text" value={newStaff.name} onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })} placeholder="e.g. Morgan Patel" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Email
+                        <input type="email" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} placeholder="m.patel@bancofcal.com" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Limited Admin Role
+                        <select
+                          value={newStaff.role}
+                          onChange={(e) => {
+                            const role = e.target.value as Exclude<AdminStaff["role"], "System Admin">;
+                            setNewStaff({ ...newStaff, role, permissions: DEFAULT_PERMS_BY_ROLE[role] });
+                          }}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                        >
+                          <option value="Operations Manager">Operations Manager</option>
+                          <option value="Compliance Officer">Compliance Officer</option>
+                          <option value="Branch Manager">Branch Manager</option>
+                          <option value="Support Specialist">Support Specialist</option>
+                        </select>
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Branch
+                        <input type="text" value={newStaff.branch} onChange={(e) => setNewStaff({ ...newStaff, branch: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
+                      </label>
+                    </div>
+
+                    <div className="mt-4">
+                      <p className="text-[11.5px] font-semibold text-[#51606c]">
+                        Allowed console sections ({newStaff.permissions.length} selected)
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {LIMITED_ADMIN_PERMISSIONS.map((perm) => {
+                          const checked = newStaff.permissions.includes(perm.id);
+                          return (
+                            <label
+                              key={perm.id}
+                              className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-[11.5px] font-semibold transition-colors ${
+                                checked
+                                  ? "border-[#007db6] bg-[#eaf5fb] text-[#0b5e86]"
+                                  : "border-[#d5dde3] bg-white text-[#51606c] hover:border-[#007db6]"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setNewStaff((prev) => ({
+                                    ...prev,
+                                    permissions: prev.permissions.includes(perm.id)
+                                      ? prev.permissions.filter((p) => p !== perm.id)
+                                      : [...prev.permissions, perm.id],
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 rounded border-[#cdd7de] text-[#007db6]"
+                              />
+                              {perm.label}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex gap-2">
+                      <button type="button" onClick={addStaffMember} className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c]">
+                        Create Limited Admin
+                      </button>
+                      <button type="button" onClick={() => setShowAddStaff(false)} className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c] transition-colors hover:border-[#007db6] hover:text-[#007db6]">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                   <table className="w-full text-left text-[12.5px]">
                     <thead>
@@ -1092,7 +1835,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#f0f3f6]">
-                      {staff.map((member) => (
+                      {filteredStaff.map((member) => (
                         <tr key={member.id} className="hover:bg-[#f7fbfe]">
                           <td className="px-5 py-3.5">
                             <div className="flex items-center gap-3">
@@ -1103,7 +1846,22 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                               </div>
                             </div>
                           </td>
-                          <td className="hidden px-4 py-3.5 md:table-cell"><Badge tone="navy">{member.role}</Badge></td>
+                          <td className="hidden px-4 py-3.5 md:table-cell">
+                            {member.role === "System Admin" ? (
+                              <Badge tone="navy">{member.role}</Badge>
+                            ) : (
+                              <select
+                                value={member.role}
+                                onChange={(e) => updateStaffRole(member.id, e.target.value as AdminStaff["role"])}
+                                className="rounded-lg border border-[#d5dde3] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#12242f]"
+                              >
+                                <option value="Operations Manager">Operations Manager</option>
+                                <option value="Compliance Officer">Compliance Officer</option>
+                                <option value="Branch Manager">Branch Manager</option>
+                                <option value="Support Specialist">Support Specialist</option>
+                              </select>
+                            )}
+                          </td>
                           <td className="hidden px-4 py-3.5 text-[#51606c] lg:table-cell">{member.branch}</td>
                           <td className="hidden px-4 py-3.5 text-[#51606c] sm:table-cell">{member.lastActive}</td>
                           <td className="px-4 py-3.5"><Badge tone={member.status === "Online" ? "green" : member.status === "Away" ? "amber" : "gray"}>{member.status}</Badge></td>
@@ -1126,8 +1884,35 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               <>
                 <SectionHeader
                   title="Audit log"
-                  sub="Every administrative decision in this console is recorded here"
+                  sub={`${filteredAudit.length} events · every administrative decision in this console is recorded here`}
+                  action={
+                    <button
+                      type="button"
+                      onClick={exportAuditCsv}
+                      className="rounded-full border border-[#007db6] bg-white px-4 py-1.5 text-[11px] font-bold text-[#007db6] transition-colors hover:bg-[#eaf5fb]"
+                    >
+                      Export CSV
+                    </button>
+                  }
                 />
+
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                  {(["all", "info", "warning", "critical"] as const).map((sev) => (
+                    <button
+                      key={sev}
+                      type="button"
+                      onClick={() => setAuditSeverityFilter(sev)}
+                      className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-bold capitalize transition-colors ${
+                        auditSeverityFilter === sev
+                          ? "bg-[#011a29] text-white"
+                          : "border border-[#d5dde3] bg-white text-[#51606c] hover:border-[#007db6] hover:text-[#007db6]"
+                      }`}
+                    >
+                      {sev === "all" ? `All (${audit.length})` : `${sev} (${audit.filter((e) => e.severity === sev).length})`}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                   <table className="w-full text-left text-[12.5px]">
                     <thead>
@@ -1139,7 +1924,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#f0f3f6]">
-                      {audit.map((e) => (
+                      {filteredAudit.map((e) => (
                         <tr key={e.id} className="align-top transition-colors hover:bg-[#f7fbfe]">
                           <td className="whitespace-nowrap px-5 py-3.5 font-semibold text-[#51606c]">{e.time}</td>
                           <td className="hidden whitespace-nowrap px-4 py-3.5 font-semibold text-[#3c4c58] md:table-cell">
@@ -1156,6 +1941,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           </td>
                         </tr>
                       ))}
+                      {filteredAudit.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="px-5 py-10 text-center text-[#7a8894]">
+                            No audit entries match the current filter.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1179,67 +1971,283 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 />
 
                 {showCreateAccount && (
-                  <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6">
+                  <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                     <h3 className="font-display text-[15px] font-bold text-[#12242f]">Open a backdated account</h3>
                     <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
                       <label className="text-[11.5px] font-semibold text-[#51606c]">Account name
-                        <input type="text" value={newAccount.name} onChange={(e) => setNewAccount({ ...newAccount, name: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                        <input type="text" value={newAccount.name} onChange={(e) => setNewAccount({ ...newAccount, name: e.target.value })} placeholder="e.g. Treasury Reserve" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                       </label>
                       <label className="text-[11.5px] font-semibold text-[#51606c]">Account type
-                        <select value={newAccount.kind} onChange={(e) => setNewAccount({ ...newAccount, kind: e.target.value as AccountRecord["kind"] })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]">
+                        <select value={newAccount.kind} onChange={(e) => setNewAccount({ ...newAccount, kind: e.target.value as AccountRecord["kind"] })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15">
                           <option value="deposit">Deposit</option><option value="credit">Credit</option><option value="loan">Loan</option>
                         </select>
                       </label>
                       <label className="text-[11.5px] font-semibold text-[#51606c]">Initial balance
-                        <input type="number" min="0" step="0.01" value={newAccount.balance} onChange={(e) => setNewAccount({ ...newAccount, balance: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                        <input type="number" min="0" step="0.01" value={newAccount.balance} onChange={(e) => setNewAccount({ ...newAccount, balance: e.target.value })} placeholder="25000.00" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                       </label>
                       <label className="text-[11.5px] font-semibold text-[#51606c]">Opened date
-                        <input type="date" value={newAccount.openedDate} onChange={(e) => setNewAccount({ ...newAccount, openedDate: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                        <input type="date" value={newAccount.openedDate} onChange={(e) => setNewAccount({ ...newAccount, openedDate: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                       </label>
                       <label className="text-[11.5px] font-semibold text-[#51606c]">Account owner
-                        <input type="text" value={newAccount.owner} onChange={(e) => setNewAccount({ ...newAccount, owner: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                        <input type="text" value={newAccount.owner} onChange={(e) => setNewAccount({ ...newAccount, owner: e.target.value })} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                       </label>
                     </div>
                     <div className="mt-4 flex gap-2">
-                      <button type="button" onClick={createBackdatedAccount} className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white">Open account</button>
-                      <button type="button" onClick={() => setShowCreateAccount(false)} className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c]">Cancel</button>
+                      <button type="button" onClick={createBackdatedAccount} className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c]">Open account</button>
+                      <button type="button" onClick={() => setShowCreateAccount(false)} className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c] transition-colors hover:border-[#007db6] hover:text-[#007db6]">Cancel</button>
                     </div>
                   </div>
                 )}
 
-                <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6">
-                  <h3 className="font-display text-[15px] font-bold text-[#12242f]">Ledger history generator</h3>
-                  <p className="mt-1 text-[11.5px] text-[#7a8894]">Generate dated transactions that never occur before an account's opening date.</p>
-                  <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-display text-[15px] font-bold text-[#12242f]">Ledger history generator</h3>
+                        <Badge tone="navy">Super Admin · up to 5 years</Badge>
+                      </div>
+                      <p className="mt-1 text-[11.5px] text-[#7a8894]">
+                        Inject up to 5 years of daily, weekly, or monthly transactions (never before an account's opening date).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { label: "30D", years: 0 },
+                        { label: "1Y", years: 1 },
+                        { label: "3Y", years: 3 },
+                        { label: "5Y", years: 5 },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => applyHistoryPreset(p.years)}
+                          className="rounded-full border border-[#d5dde3] bg-[#f7f9fa] px-3 py-1 text-[11px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:bg-[#eaf5fb] hover:text-[#007db6]"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-4 grid items-end gap-3 md:grid-cols-2 xl:grid-cols-6">
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">Target account
+                      <select value={historyTargetAccount} onChange={(e) => setHistoryTargetAccount(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15">
+                        <option value="all">All eligible accounts</option>
+                        {adminAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>{a.shortName} ({a.mask})</option>
+                        ))}
+                      </select>
+                    </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Start date
-                      <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                     </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">End date
-                      <input type="date" value={historyEnd} onChange={(e) => setHistoryEnd(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      <input type="date" value={historyEnd} onChange={(e) => setHistoryEnd(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                     </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Cadence
-                      <select value={historyCadence} onChange={(e) => setHistoryCadence(e.target.value as typeof historyCadence)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]">
+                      <select value={historyCadence} onChange={(e) => setHistoryCadence(e.target.value as typeof historyCadence)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15">
                         <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option>
                       </select>
                     </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Events per period
-                      <input type="number" min={1} max={5} value={historyPerPeriod} onChange={(e) => setHistoryPerPeriod(Math.max(1, Math.min(5, Number(e.target.value))))} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      <input type="number" min={1} max={5} value={historyPerPeriod} onChange={(e) => setHistoryPerPeriod(Math.max(1, Math.min(5, Number(e.target.value))))} className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15" />
                     </label>
-                    <button type="button" onClick={generateBackdatedHistory} className="mt-5 rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white">Generate history</button>
+                    <button
+                      type="button"
+                      onClick={generateBackdatedHistory}
+                      disabled={!isSuperAdmin}
+                      className="h-[38px] rounded-full bg-[#007db6] px-4 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Generate history
+                    </button>
                   </div>
                 </div>
 
+                <div className="mb-6 grid gap-4 sm:grid-cols-3">
+                  <StatCard label="Deposit balances" value={formatCurrency(totalDeposits)} sub={`${adminAccounts.filter((a) => a.kind === "deposit").length} deposit accounts`} icon={<LandmarkIcon className="h-4.5 w-4.5" />} />
+                  <StatCard label="Credit balances" value={formatCurrency(totalCredit)} sub={`${adminAccounts.filter((a) => a.kind === "credit").length} credit lines & cards`} icon={<TrendingUpIcon className="h-4.5 w-4.5" />} />
+                  <StatCard label="Loan balances" value={formatCurrency(totalLoans)} sub={`${adminAccounts.filter((a) => a.kind === "loan").length} active loans`} icon={<ShieldIcon className="h-4.5 w-4.5" />} />
+                </div>
+
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                  {(["all", "deposit", "credit", "loan"] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => setAccountKindFilter(kind)}
+                      className={`rounded-full px-3.5 py-1.5 text-[11.5px] font-bold capitalize transition-colors ${
+                        accountKindFilter === kind
+                          ? "bg-[#011a29] text-white"
+                          : "border border-[#d5dde3] bg-white text-[#51606c] hover:border-[#007db6] hover:text-[#007db6]"
+                      }`}
+                    >
+                      {kind === "all" ? `All (${adminAccounts.length})` : `${kind} (${adminAccounts.filter((a) => a.kind === kind).length})`}
+                    </button>
+                  ))}
+                </div>
+
+                {adjustingAccount && (
+                  <div className="mb-6 rounded-xl border border-[#007db6]/30 bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <h3 className="font-display text-[15px] font-bold text-[#12242f]">
+                      Adjust balance · {adjustingAccount.name} ({adjustingAccount.mask})
+                    </h3>
+                    <p className="mt-1 text-[11.5px] text-[#7a8894]">
+                      Current balance: {formatCurrency(adjustingAccount.balance)} · Adjustment posts immediately to the ledger and Customer Dashboard.
+                    </p>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Direction
+                        <select value={adjustDirection} onChange={(e) => setAdjustDirection(e.target.value as "credit" | "debit")} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]">
+                          <option value="credit">Credit (+)</option>
+                          <option value="debit">Debit (-)</option>
+                        </select>
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Amount ($)
+                        <input type="number" min="0.01" step="0.01" value={adjustAmount} onChange={(e) => setAdjustAmount(e.target.value)} placeholder="250.00" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Reason / memo
+                        <input type="text" value={adjustMemo} onChange={(e) => setAdjustMemo(e.target.value)} placeholder="Fee waiver or manual posting" className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px]" />
+                      </label>
+                    </div>
+                    <div className="mt-4 flex gap-2">
+                      <button type="button" onClick={submitBalanceAdjustment} className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white hover:bg-[#00608c]">
+                        Post adjustment
+                      </button>
+                      <button type="button" onClick={() => setAdjustingAccount(null)} className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c]">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white">
                   <table className="w-full text-left text-[12.5px]">
-                    <thead><tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]"><th className="px-5 py-3">Account</th><th className="px-4 py-3">Owner</th><th className="px-4 py-3">Opened</th><th className="px-4 py-3 text-right">Balance</th><th className="px-5 py-3">Status</th></tr></thead>
+                    <thead>
+                      <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                        <th className="px-5 py-3">Account</th>
+                        <th className="px-4 py-3">Owner</th>
+                        <th className="px-4 py-3">Opened</th>
+                        <th className="px-4 py-3 text-right">Balance</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
                     <tbody className="divide-y divide-[#f0f3f6]">
                       {filteredAccounts.map((a) => (
-                        <tr key={a.id} className="hover:bg-[#f7fbfe]"><td className="px-5 py-3.5"><p className="font-bold">{a.name}</p><p className="text-[11px] text-[#7a8894]">{a.mask}</p></td><td className="px-4 py-3.5">{a.entityName ?? a.subtitle ?? "Marina Solano"}</td><td className="px-4 py-3.5">{a.openedDate ?? "Original account"}</td><td className="px-4 py-3.5 text-right font-bold">{formatCurrency(a.balance)}</td><td className="px-5 py-3.5"><Badge tone="green">{a.status}</Badge></td></tr>
+                        <tr key={a.id} className="hover:bg-[#f7fbfe]">
+                          <td className="px-5 py-3.5">
+                            <p className="font-bold">{a.name}</p>
+                            <p className="text-[11px] text-[#7a8894]">{a.mask}</p>
+                          </td>
+                          <td className="px-4 py-3.5">{a.entityName ?? a.subtitle ?? "Marina Solano"}</td>
+                          <td className="px-4 py-3.5">{a.openedDate ?? "Original account"}</td>
+                          <td className="px-4 py-3.5 text-right font-bold tabular-nums">{formatCurrency(a.balance)}</td>
+                          <td className="px-4 py-3.5">
+                            <Badge tone={a.status === "Active" ? "green" : "red"}>{a.status}</Badge>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustingAccount(a);
+                                  setAdjustAmount("");
+                                  setAdjustMemo("");
+                                }}
+                                className="rounded-full border border-[#cdd7de] px-3 py-1 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                              >
+                                Adjust
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleAccountStatus(a.id)}
+                                className={`rounded-full px-3 py-1 text-[10.5px] font-bold transition-colors ${
+                                  a.status === "Active"
+                                    ? "bg-[#fdecec] text-[#b3261e] hover:bg-[#fbdcdc]"
+                                    : "bg-[#e9f7ef] text-[#1e7b45] hover:bg-[#d8f0e0]"
+                                }`}
+                              >
+                                {a.status === "Active" ? "Freeze" : "Reopen"}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+
+                {/* Live Ledger Transactions Table */}
+                <div className="mt-8 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h3 className="font-display text-[15px] font-bold text-[#12242f]">Core ledger transactions</h3>
+                      <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                        Showing {Math.min(50, filteredTransactions.length)} of {filteredTransactions.length} transactions · synced with Customer Dashboard
+                      </p>
+                    </div>
+                    <select
+                      value={ledgerAccountFilter}
+                      onChange={(e) => setLedgerAccountFilter(e.target.value)}
+                      className="rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#12242f]"
+                    >
+                      <option value="all">All accounts</option>
+                      {adminAccounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.mask})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-left text-[12.5px]">
+                      <thead>
+                        <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                          <th className="px-4 py-2.5">Date</th>
+                          <th className="px-4 py-2.5">Merchant / Memo</th>
+                          <th className="hidden px-4 py-2.5 md:table-cell">Account</th>
+                          <th className="hidden px-4 py-2.5 sm:table-cell">Method</th>
+                          <th className="px-4 py-2.5 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#f0f3f6]">
+                        {filteredTransactions.slice(0, 50).map((tx) => {
+                          const acc = adminAccounts.find((a) => a.id === tx.accountId);
+                          return (
+                            <tr key={tx.id} className="hover:bg-[#f7fbfe]">
+                              <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#51606c]">{tx.date}</td>
+                              <td className="px-4 py-3">
+                                <p className="font-bold text-[#12242f]">{tx.merchant}</p>
+                                <p className="text-[11px] text-[#7a8894]">{tx.memo ?? tx.category} · {tx.reference}</p>
+                              </td>
+                              <td className="hidden px-4 py-3 text-[#51606c] md:table-cell">
+                                {acc ? `${acc.shortName} ${acc.mask}` : tx.accountId}
+                              </td>
+                              <td className="hidden px-4 py-3 sm:table-cell">
+                                <Badge tone="gray">{tx.method}</Badge>
+                              </td>
+                              <td className={`whitespace-nowrap px-4 py-3 text-right font-display font-bold tabular-nums ${tx.amount >= 0 ? "text-[#1e7b45]" : "text-[#12242f]"}`}>
+                                {tx.amount >= 0 ? "+" : ""}
+                                {formatCurrency(tx.amount)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {filteredTransactions.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-8 text-center text-[#7a8894]">
+                              No ledger transactions match the current filter.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </>
+            )}
+            </>
             )}
             </div>
           </main>
@@ -1435,16 +2443,15 @@ function OverviewSection({
                 </div>
                 <div className="mt-3.5 flex gap-2">
                   <button
-
                     type="button"
-                    onClick={() => decideApproval(a.id, "approved")}
+                    onClick={() => onDecide(a.id, "approved")}
                     className="flex-1 rounded-full bg-[#007db6] py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
                   >
                     Approve
                   </button>
                   <button
                     type="button"
-                    onClick={() => decideApproval(a.id, "rejected")}
+                    onClick={() => onDecide(a.id, "rejected")}
                     className="rounded-full border border-[#e05252] px-4 py-1.5 text-[11px] font-bold text-[#b3261e] transition-colors hover:bg-[#fdecec]"
                   >
                     Reject

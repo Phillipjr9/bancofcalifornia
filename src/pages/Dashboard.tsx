@@ -104,6 +104,8 @@ function accountIcon(id: AccountId, cls = "h-4 w-4") {
       return <LandmarkIcon className={cls} />;
     case "commercial-loan":
       return <BuildingIcon className={cls} />;
+    default:
+      return <LandmarkIcon className={cls} />;
   }
 }
 
@@ -121,7 +123,32 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
+function isPrimaryProfileRestricted(): boolean {
+  try {
+    const raw = window.localStorage.getItem("banc-admin:customers");
+    if (!raw) return false;
+    const list = JSON.parse(raw) as { name?: string; status?: string }[];
+    if (!Array.isArray(list)) return false;
+    const marina = list.find((c) => c.name?.toLowerCase().includes("marina solano"));
+    return marina?.status === "Restricted";
+  } catch {
+    return false;
+  }
+}
+
 export function Dashboard({ section }: { section: DashboardSection }) {
+  const [isProfileLocked, setIsProfileLocked] = useState<boolean>(() => isPrimaryProfileRestricted());
+
+  useEffect(() => {
+    const syncLock = () => setIsProfileLocked(isPrimaryProfileRestricted());
+    window.addEventListener("storage", syncLock);
+    window.addEventListener("focus", syncLock);
+    return () => {
+      window.removeEventListener("storage", syncLock);
+      window.removeEventListener("focus", syncLock);
+    };
+  }, []);
+
   const [accounts, setAccounts] = useState<AccountRecord[]>(() =>
     loadStored(ACCOUNTS_KEY, INITIAL_ACCOUNTS),
   );
@@ -166,6 +193,20 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const [search, setSearch] = useState("");
   const [searchFocus, setSearchFocus] = useState(false);
   const searchBlurTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (modal) setModal(null);
+      else if (messagesOpen) setMessagesOpen(false);
+      else if (notifOpen) setNotifOpen(false);
+      else if (profileOpen) setProfileOpen(false);
+      else if (mobileNavOpen) setMobileNavOpen(false);
+      else if (searchFocus) setSearchFocus(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modal, messagesOpen, notifOpen, profileOpen, mobileNavOpen, searchFocus]);
 
   const selectSection = (next: DashboardSection) => {
     setMobileNavOpen(false);
@@ -275,16 +316,18 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           <span className={`block truncate text-[12.5px] font-bold ${active ? "text-[#0b5e86]" : "text-[#12242f]"}`}>
             {acc.shortName}
           </span>
-          <span className="block text-[10.5px] text-[#8a97a1]">{acc.mask}</span>
+          <span className="flex items-center gap-1.5 text-[10.5px] text-[#8a97a1]">
+            <span>{acc.mask}</span>
+            {acc.id === "business-checking" && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#e2711d] px-1 text-[9px] font-bold text-white">
+                4
+              </span>
+            )}
+          </span>
         </span>
         <span className={`shrink-0 text-[11px] font-bold tabular-nums ${active ? "text-[#0b5e86]" : "text-[#51606c]"}`}>
           {formatCurrency(sidebarValue(acc))}
         </span>
-        {acc.id === "business-checking" && (
-          <span className="absolute -left-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#e2711d] px-1 text-[9px] font-bold text-white">
-            4
-          </span>
-        )}
       </button>
     );
   };
@@ -394,6 +437,63 @@ export function Dashboard({ section }: { section: DashboardSection }) {
       </div>
     </div>
   );
+
+  if (isProfileLocked) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#f2f5f8] font-sans text-[#12242f]">
+        <header className="border-b border-[#e2e7ec] bg-white px-6 py-4">
+          <div className="mx-auto flex max-w-[1200px] items-center justify-between">
+            <img src="/boc-logo-dark.svg" alt="Banc of California" className="h-8 w-auto" />
+            <a href="#/signin" className="text-[12px] font-bold text-[#007db6] hover:underline">
+              Return to Sign In
+            </a>
+          </div>
+        </header>
+        <main className="flex flex-1 items-center justify-center px-4 py-16">
+          <div className="w-full max-w-lg rounded-2xl border border-[#f0c4c2] bg-white p-8 shadow-[0_12px_36px_rgba(1,26,41,0.08)]">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#fdecec] text-[#b3261e]">
+              <ShieldIcon className="h-6 w-6" />
+            </div>
+            <p className="mt-5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#b3261e]">
+              Security Hold · Access Restricted
+            </p>
+            <h1 className="mt-1.5 font-display text-[22px] font-bold text-[#011a29]">
+              Your online banking access is temporarily locked
+            </h1>
+            <p className="mt-3 text-[13.5px] leading-relaxed text-[#51606c]">
+              Banc of California Client Services has temporarily restricted online access for{" "}
+              <strong className="text-[#12242f]">Marina Solano</strong>. Account balances, transfers, and wire
+              initiation are paused until your profile is verified and restored.
+            </p>
+            <div className="mt-5 rounded-xl bg-[#f7f9fa] p-4 text-[12.5px] text-[#3c4c58]">
+              <p className="font-bold text-[#12242f]">Need immediate assistance?</p>
+              <p className="mt-1">
+                Call Client Services at{" "}
+                <a href="tel:+18777702262" className="font-bold text-[#007db6] hover:underline">
+                  877-770-BANC (2262)
+                </a>{" "}
+                (24/7) or contact your Relationship Manager.
+              </p>
+            </div>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <a
+                href="#/signin"
+                className="rounded-full bg-[#007db6] px-6 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                Back to Sign In
+              </a>
+              <a
+                href="#"
+                className="rounded-full border border-[#cdd7de] px-6 py-2.5 text-[12px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Banc of California Home
+              </a>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="banking-app flex min-h-screen flex-col text-[#12242f]">
@@ -580,7 +680,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                 </span>
               </button>
               {profileOpen && (
-                <div className="boc-pop absolute right-0 top-full mt-2 w-56 rounded-xl border border-[#e2e7ec] bg-white py-1.5 shadow-2xl">
+                <div className="boc-pop absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-[#e2e7ec] bg-white py-1.5 shadow-2xl">
                   <button
                     type="button"
                     onClick={() => selectSection("settings")}
@@ -688,6 +788,68 @@ export function Dashboard({ section }: { section: DashboardSection }) {
             </div>
           ) : (
             <div key={section} className="anim-fade">
+          {(() => {
+            const activeAcc = accounts.find((a) => a.id === section);
+            const isBusinessSection = activeAcc?.group === "business";
+            if (!isBusinessSection) return null;
+            const bizDeposits = accounts
+              .filter((a) => a.group === "business" && a.kind === "deposit")
+              .reduce((s, a) => s + a.balance, 0);
+            const bizCreditAvail = accounts
+              .filter((a) => a.group === "business" && a.kind === "credit")
+              .reduce((s, a) => s + a.available, 0);
+            return (
+              <div className="mb-6 hidden rounded-2xl bg-gradient-to-r from-[#001b2c] via-[#042a42] to-[#083b5c] px-6 py-4 text-white shadow-[0_8px_24px_rgba(1,26,41,0.14)] lg:flex lg:items-center lg:justify-between lg:gap-6">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5">
+                    <span className="rounded-full bg-[#30bced]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#7ed3f2]">
+                      Commercial Treasury Web
+                    </span>
+                    <span className="text-[11px] font-semibold text-white/60">
+                      Dual-Control Active · Positive Pay Enabled
+                    </span>
+                  </div>
+                  <p className="mt-1.5 truncate font-display text-[17px] font-bold tracking-tight">
+                    {activeAcc?.entityName ?? "Golden Coast Provisions LLC"}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-6 border-l border-white/15 pl-6">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-white/55">Business Liquidity</p>
+                    <p className="font-display text-[16px] font-bold tabular-nums text-white">{formatCurrency(bizDeposits)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-white/55">Available Credit</p>
+                    <p className="font-display text-[16px] font-bold tabular-nums text-[#7ed3f2]">{formatCurrency(bizCreditAvail)}</p>
+                  </div>
+                  <div className="flex items-center gap-2 pl-2">
+                    <button
+                      type="button"
+                      onClick={() => setModal({ kind: "wire", accountId: "business-checking" })}
+                      className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#0094d6]"
+                    >
+                      Initiate Wire
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModal({ kind: "transfer", defaultFrom: activeAcc?.id })}
+                      className="rounded-full border border-white/25 bg-white/10 px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-white/20"
+                    >
+                      ACH / Transfer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMessagesOpen(true)}
+                      className="rounded-full border border-white/25 px-3.5 py-2 text-[11.5px] font-bold text-white/90 transition-colors hover:bg-white/10"
+                    >
+                      Banker
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           {section === "overview" && (
             <OverviewView
               accounts={accounts}

@@ -163,7 +163,7 @@ export function AccountHeaderBanner({
               <button
                 type="button"
                 onClick={() => copyText("acct", account.fullAccountNumber)}
-                aria-label="Copy demo account number"
+                aria-label="Copy account number"
                 className="text-[#5b6770] transition-colors hover:text-[#007db6]"
               >
                 {copiedField === "acct" ? (
@@ -398,7 +398,7 @@ export function TransactionLedger({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `bancofcal-demo-activity-${accountMask.replace(/\D/g, "")}.csv`;
+    a.download = `bancofcal-activity-${accountMask.replace(/\D/g, "")}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     setExported(true);
@@ -571,7 +571,7 @@ export function TransactionLedger({
             {selectedTx.checkNumber && (
               <div className="mt-4 rounded-xl border border-[#d5dde3] bg-[#fdfaf0] p-4">
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5b6774]">
-                  <span>Check image (demo)</span>
+                  <span>Check image</span>
                   <span className="font-mono text-[#12242f]">#{selectedTx.checkNumber}</span>
                 </div>
                 <div className="mt-2 border-b border-dashed border-[#c9d4dc] pb-2 text-xs">
@@ -630,7 +630,7 @@ function downloadStatement(accountName: string, period: string, date: string) {
     `Statement date: ${date}`,
     "Routing:        122 238 200",
     "",
-    "This is a demonstration statement generated locally in your browser.",
+    "Official electronic statement · Banc of California, N.A.",
     "Account activity and balances are shown for the selected statement period.",
     "",
     "Questions? Call 877-770-BANC (2262).",

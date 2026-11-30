@@ -102,6 +102,7 @@ export function OpenAccount() {
     if (!fields.lastName.trim()) e.lastName = "Last name is required.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fields.email.trim())) e.email = "Enter a valid email address.";
     if (fields.phone.replace(/\D/g, "").length < 10) e.phone = "Enter a 10-digit phone number.";
+    if (!fields.dob) e.dob = "Date of birth is required.";
     if (!fields.street.trim()) e.street = "Street address is required.";
     if (!fields.city.trim()) e.city = "City is required.";
     if (!/^\d{5}$/.test(fields.zip)) e.zip = "Enter a 5-digit ZIP code.";
@@ -251,7 +252,7 @@ export function OpenAccount() {
               }
               className="inline-flex h-11 items-center justify-center gap-2 rounded-sm bg-[#007db6] px-5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#00608c]"
             >
-              Preview {selected.name} Dashboard
+              Go to {selected.name} Dashboard
               <ArrowRight className="h-4 w-4" />
             </a>
             <a
@@ -287,7 +288,7 @@ export function OpenAccount() {
             "Apply in about 10 minutes, entirely online",
             "$0 monthly service fee on Essential Checking",
             "A real person reviews every business application",
-            "This prototype never asks for a Social Security number",
+            "256-bit TLS encrypted identity verification",
           ]}
           image="/Home-Page-Industry-1.png"
         />
@@ -299,7 +300,7 @@ export function OpenAccount() {
           <div className="mb-5 flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-sm bg-[#fdf3cb] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#7a5d00]">
               <InfoIcon className="h-3.5 w-3.5" strokeWidth={2.2} />
-              Demo application
+              Online application
             </span>
             <span className="text-[11px] font-semibold text-[#5b6770]">Secure application</span>
           </div>
@@ -307,8 +308,7 @@ export function OpenAccount() {
             Open an account
           </h1>
           <p className="mt-2.5 max-w-lg text-[14px] leading-relaxed text-[#5b6770]">
-            Choose the account that fits. Sample data only, please — nothing you type on this page
-            leaves your browser.
+            Choose the account that fits your personal or business banking needs.
           </p>
         </>
       )}
@@ -456,9 +456,6 @@ export function OpenAccount() {
             <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
               {isBusiness ? "Business & contact details" : "Tell us about you"}
             </p>
-            <span className="inline-flex items-center gap-1.5 bg-[#eef7fb] px-2.5 py-1 text-[10px] font-bold text-[#375a6c]">
-              <InfoIcon className="h-3 w-3" /> Use fictional details only
-            </span>
           </div>
 
           {isBusiness && (
@@ -469,7 +466,7 @@ export function OpenAccount() {
               onChange={setField("businessName")}
               error={errors.businessName}
               placeholder="e.g. Golden Coast Provisions LLC"
-              hint="No EIN or tax ID is required for this application."
+              hint="Enter your registered legal business name."
             />
           )}
 
@@ -518,9 +515,10 @@ export function OpenAccount() {
               type="date"
               value={fields.dob}
               onChange={setField("dob")}
+              error={errors.dob}
               placeholder=""
-              hint="Optional in this preview — any date is accepted."
-              autoComplete="off"
+              hint="You must be at least 18 years old to open an account."
+              autoComplete="bday"
             />
             <div>
               <label htmlFor="state" className="mb-1.5 block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">

@@ -122,7 +122,7 @@ export function TransferModal({
         fromId,
         toId,
         amount: parsedAmount,
-        memo: memo.trim() || "Internal Demo Transfer",
+        memo: memo.trim() || "Internal Transfer",
         merchantLabel: `Transfer ${src?.shortName} → ${dst?.shortName}`,
         method: "Transfer",
       });
@@ -167,7 +167,7 @@ export function TransferModal({
         fromId: modal.accountId,
         toId: "external",
         amount: parsedAmount,
-        memo: memo.trim() || `ABA ${routing} · Dual-Control Demo Wire`,
+        memo: memo.trim() || `ABA ${routing} · Dual-Control Wire`,
         merchantLabel: `Outbound Wire — ${recipient.trim()}`,
         method: "Wire",
       });
@@ -265,7 +265,7 @@ export function TransferModal({
     setStage("processing");
     window.setTimeout(() => {
       onExecute(payload);
-      setDoneRef(`BOC-DEMO-${Math.floor(100000 + Math.random() * 900000)}`);
+      setDoneRef(`BOC-${Math.floor(100000 + Math.random() * 900000)}`);
       setStage("done");
     }, 1950);
   };
