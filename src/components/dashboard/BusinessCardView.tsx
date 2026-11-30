@@ -1,8 +1,7 @@
 import { BancCard } from "./BancCard";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   formatCurrency,
-  INITIAL_EMPLOYEE_CARDS,
   type AccountRecord,
   type EmployeeCard,
   type TransactionItem,
@@ -26,11 +25,54 @@ export function BusinessCardView({
   onOpenModal: (m: ActionModalKind) => void;
   onExecuteTransfer: (payload: TransferPayload) => void;
 }) {
-  const [empCards, setEmpCards] = useState<EmployeeCard[]>(INITIAL_EMPLOYEE_CARDS);
+  const generatedEmployeeCards = useMemo<EmployeeCard[]>(() => {
+    const grouped = new Map<string, EmployeeCard>();
+    for (const tx of transactions) {
+      const holderRaw = tx.cardholder ?? "Corporate Card Holder";
+      const holder = holderRaw.replace(/\s*\(.*?\)\s*$/, "").trim() || "Corporate Card Holder";
+      const last4 = holderRaw.match(/(\d{4})\)?\s*$/)?.[1] ?? account.mask.replace(/\D/g, "").slice(-4);
+      const id = `${holder}-${last4}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const existing = grouped.get(id);
+      const spendDelta = tx.amount < 0 ? Math.abs(tx.amount) : 0;
+      if (existing) {
+        existing.monthSpend = Math.round((existing.monthSpend + spendDelta) * 100) / 100;
+        continue;
+      }
+      grouped.set(id, {
+        id,
+        holder,
+        role: "Cardholder",
+        last4,
+        monthlyLimit: 5000,
+        monthSpend: Math.round(spendDelta * 100) / 100,
+        frozen: false,
+      });
+    }
+
+    return Array.from(grouped.values())
+      .map((card) => ({
+        ...card,
+        monthlyLimit: Math.max(2500, Math.ceil((card.monthSpend * 1.8 || 2500) / 500) * 500),
+      }))
+      .sort((a, b) => b.monthSpend - a.monthSpend);
+  }, [transactions, account.mask]);
+
+  const [empCards, setEmpCards] = useState<EmployeeCard[]>(generatedEmployeeCards);
   const [rewardPoints, setRewardPoints] = useState(148920);
   const [redeemedNotice, setRedeemedNotice] = useState(false);
   const [confirmingRedeem, setConfirmingRedeem] = useState(false);
   const [redeemStage, setRedeemStage] = useState<null | "processing" | "done">(null);
+
+  useEffect(() => {
+    setEmpCards((prev) =>
+      generatedEmployeeCards.map((card) => {
+        const existing = prev.find((p) => p.id === card.id);
+        return existing
+          ? { ...card, frozen: existing.frozen, monthlyLimit: existing.monthlyLimit }
+          : card;
+      }),
+    );
+  }, [generatedEmployeeCards]);
 
   const limit = account.creditLimit ?? 75000;
   const utilization = Math.min(100, (account.balance / limit) * 100);
@@ -61,13 +103,25 @@ export function BusinessCardView({
     }, 1850);
   };
 
-  const spendCategories = [
-    { name: "Supplies & Packaging", amount: 3925.0, color: "#007db6" },
-    { name: "Fleet & Fuel", amount: 2418.75, color: "#30bced" },
-    { name: "Marketing & Ads", amount: 2000.0, color: "#516f82" },
-    { name: "Cloud & Software", amount: 1842.5, color: "#fcb900" },
-    { name: "Business Travel", amount: 1294.0, color: "#001b2c" },
-  ];
+  const spendCategories = useMemo(() => {
+    const palette = ["#007db6", "#30bced", "#516f82", "#fcb900", "#001b2c", "#7a5d00"];
+    const grouped = new Map<string, number>();
+    for (const tx of transactions) {
+      if (tx.amount >= 0) continue;
+      const key = tx.category || "Uncategorized";
+      grouped.set(key, (grouped.get(key) ?? 0) + Math.abs(tx.amount));
+    }
+
+    return Array.from(grouped.entries())
+      .map(([name, amount], idx) => ({
+        name,
+        amount: Math.round(amount * 100) / 100,
+        color: palette[idx % palette.length],
+      }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 6);
+  }, [transactions]);
+
   const totalCatSpend = spendCategories.reduce((s, c) => s + c.amount, 0);
 
   return (
@@ -283,7 +337,13 @@ export function BusinessCardView({
             </h3>
 
             <div className="mt-4">
-              <BancCard holder="Account Holder" last4="3091" expiry="08/29" variant="commercial" productLabel="commercial" />
+              <BancCard
+                holder={account.entityName ?? "Account Holder"}
+                last4={account.mask.replace(/\D/g, "").slice(-4) || "3091"}
+                expiry="08/29"
+                variant="commercial"
+                productLabel="commercial"
+              />
             </div>
 
             {/* Category Spend Breakdown */}
@@ -295,7 +355,7 @@ export function BusinessCardView({
                 {spendCategories.map((c) => (
                   <div
                     key={c.name}
-                    style={{ width: `${(c.amount / totalCatSpend) * 100}%`, backgroundColor: c.color }}
+                    style={{ width: `${totalCatSpend > 0 ? (c.amount / totalCatSpend) * 100 : 0}%`, backgroundColor: c.color }}
                     title={`${c.name}: ${formatCurrency(c.amount)}`}
                   />
                 ))}

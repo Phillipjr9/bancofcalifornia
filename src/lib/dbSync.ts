@@ -1,14 +1,18 @@
 const SYNC_TIMEOUT_MS = 400;
 const pendingTimers = new Map<string, number>();
+let hydrationAttempted = false;
 
-function shouldUseApiSync(): boolean {
-  // In local Vite dev, /api routes may be unavailable and can trigger overlay errors.
-  // Opt in by setting localStorage key boc-enable-dev-api-sync=true.
-  if (!import.meta.env.DEV) return true;
+function getStateApiUrl(): string | null {
+  if (!import.meta.env.DEV) return "/api/state";
+
+  // In local Vite dev, default to /api/state and let Vite proxy it to live API.
+  // Override endpoint with localStorage boc-state-api-url, or disable with boc-disable-dev-api-sync=true.
   try {
-    return window.localStorage.getItem("boc-enable-dev-api-sync") === "true";
+    if (window.localStorage.getItem("boc-disable-dev-api-sync") === "true") return null;
+    const custom = window.localStorage.getItem("boc-state-api-url")?.trim();
+    return custom || "/api/state";
   } catch {
-    return false;
+    return "/api/state";
   }
 }
 
@@ -17,9 +21,13 @@ function shouldUseApiSync(): boolean {
  * Silently no-ops in local dev when /api/state is unavailable.
  */
 export async function hydrateFromDatabase(): Promise<boolean> {
-  if (!shouldUseApiSync()) return false;
+  const apiUrl = getStateApiUrl();
+  if (!apiUrl) {
+    hydrationAttempted = true;
+    return false;
+  }
   try {
-    const res = await fetch("/api/state", { headers: { Accept: "application/json" } });
+    const res = await fetch(apiUrl, { headers: { Accept: "application/json" } });
     if (!res.ok) return false;
     const json = (await res.json()) as { ok?: boolean; data?: Record<string, unknown> };
     if (!json.ok || !json.data) return false;
@@ -39,6 +47,8 @@ export async function hydrateFromDatabase(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  } finally {
+    hydrationAttempted = true;
   }
 }
 
@@ -46,13 +56,15 @@ export async function hydrateFromDatabase(): Promise<boolean> {
  * Persists a key/value pair to Neon Postgres (/api/state) with light debouncing.
  */
 export function syncKeyToDatabase(key: string, value: unknown): void {
-  if (!shouldUseApiSync()) return;
+  const apiUrl = getStateApiUrl();
+  if (!apiUrl) return;
+  if (!hydrationAttempted) return;
   const existing = pendingTimers.get(key);
   if (existing) window.clearTimeout(existing);
 
   const timer = window.setTimeout(() => {
     pendingTimers.delete(key);
-    fetch("/api/state", {
+    fetch(apiUrl, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ key, value }),
@@ -68,8 +80,9 @@ export function syncKeyToDatabase(key: string, value: unknown): void {
  * Clears all persisted app state in Neon Postgres (/api/state).
  */
 export function clearDatabaseState(): void {
-  if (!shouldUseApiSync()) return;
-  fetch("/api/state", { method: "DELETE" }).catch(() => {
+  const apiUrl = getStateApiUrl();
+  if (!apiUrl) return;
+  fetch(apiUrl, { method: "DELETE" }).catch(() => {
     /* ignore */
   });
 }

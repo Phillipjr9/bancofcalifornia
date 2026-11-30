@@ -234,6 +234,16 @@ export function CashFlowChart({
   subtitle: string;
   data: CashFlowMonth[];
 }) {
+  if (data.length === 0) {
+    return (
+      <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+        <h2 className="font-display text-[17px] font-bold text-[#12242f]">{title}</h2>
+        <p className="mt-0.5 text-xs text-[#5b6770]">{subtitle}</p>
+        <p className="mt-6 text-sm text-[#5b6770]">No cash flow data available yet.</p>
+      </div>
+    );
+  }
+
   const [hovered, setHovered] = useState<number>(data.length - 1);
   const maxVal = Math.max(...data.flatMap((d) => [d.inflow, d.outflow]), 1);
   const active = data[hovered] ?? data[data.length - 1];

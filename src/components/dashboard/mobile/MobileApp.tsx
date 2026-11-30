@@ -10,6 +10,7 @@ import {
   SettingsGearIcon,
   TransferIcon,
 } from "../DashboardIcons";
+import { SecuritySettingsView } from "../SecuritySettingsView";
 import {
   DepositScreen,
   PaymentScreen,
@@ -28,6 +29,7 @@ type MobileScreen =
   | "payment"
   | "alerts"
   | "delivery"
+  | "settings"
   | "corp";
 
 const MOBILE_DISPLAY_NAMES: Record<AccountId, string> = {
@@ -77,7 +79,7 @@ export function MobileApp({
     } else if (section === "payments") {
       setScreen("payment");
     } else if (section === "settings") {
-      setScreen("alerts");
+      setScreen("settings");
     } else {
       setSelectedId(section);
       setScreen("account");
@@ -200,6 +202,14 @@ export function MobileApp({
             {screen === "delivery" && (
               <DeliveryScreen accounts={orderedAccounts} onClose={() => setScreen("home")} />
             )}
+            {screen === "settings" && (
+              <div className="boc-pop">
+                <SubHeader title="Settings & Security" onBack={() => setScreen("home")} />
+                <div className="px-3 py-3">
+                  <SecuritySettingsView />
+                </div>
+              </div>
+            )}
           </main>
           <MobileTabBar
             screen={screen}
@@ -231,6 +241,10 @@ export function MobileApp({
           onMessages={() => {
             setMoreOpen(false);
             onOpenMessages();
+          }}
+          onSettings={() => {
+            setMoreOpen(false);
+            setScreen("settings");
           }}
           onSignOut={onSignOut}
         />
@@ -919,7 +933,7 @@ function MobileTabBar({
       id: "more",
       label: "More",
       icon: DotsIcon,
-      active: screen === "alerts" || screen === "delivery",
+      active: screen === "alerts" || screen === "delivery" || screen === "settings",
       onClick: onMore,
     },
   ];
@@ -999,6 +1013,7 @@ function MoreSheet({
   onDelivery,
   onCorp,
   onMessages,
+  onSettings,
   onSignOut,
 }: {
   onClose: () => void;
@@ -1006,6 +1021,7 @@ function MoreSheet({
   onDelivery: () => void;
   onCorp: () => void;
   onMessages: () => void;
+  onSettings: () => void;
   onSignOut: () => void;
 }) {
   const rows = [
@@ -1013,7 +1029,7 @@ function MoreSheet({
     { label: "Delivery Preferences (eStatements)", icon: FileTextIcon, onClick: onDelivery },
     { label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp },
     { label: "Messages", icon: ChatIcon, onClick: onMessages },
-    { label: "Settings & Security", icon: SettingsGearIcon, onClick: onAlerts },
+    { label: "Settings & Security", icon: SettingsGearIcon, onClick: onSettings },
   ];
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-[#0c1c26]/45" onClick={onClose}>

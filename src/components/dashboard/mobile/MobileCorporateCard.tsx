@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   formatCurrency,
   type AccountRecord,
@@ -32,129 +32,111 @@ type VirtualCardItem = {
   type: "Standard Card" | "Auto-Refill Card" | "Guest Access Card";
 };
 
-const BUDGETS = [
-  { name: "Software & SaaS", owner: "Michael Ronzitti", used: 1842.5, cap: 5000, active: true },
-  { name: "Travel & Airlines", owner: "Niki Kim", used: 1294.0, cap: 3000, active: true },
-  { name: "Dining & Client Meals", owner: "Drake Nguyen", used: 654.98, cap: 1500, active: true },
-  { name: "Tech & Hardware", owner: "Alex Harrington", used: 2418.75, cap: 4000, active: true },
-  { name: "Fleet & Logistics", owner: "Rosa Draplin", used: 1120.0, cap: 2500, active: true },
-  { name: "Office & Supplies", owner: "Natasha Rosasco", used: 480.0, cap: 1200, active: true },
-];
-
-const INITIAL_VIRTUAL_CARDS: VirtualCardItem[] = [
-  {
-    id: "vc-1",
-    last4: "6954",
-    fullNumber: "5684 9812 4571 6954",
-    holder: "Rosa Draplin",
-    limit: 2500,
-    spent: 654.98,
-    expiry: "08/25",
-    cvc: "607",
-    zip: "11216",
-    type: "Standard Card",
-  },
-  {
-    id: "vc-2",
-    last4: "4108",
-    fullNumber: "5684 9812 3319 4108",
-    holder: "Niki Kim",
-    limit: 5000,
-    spent: 160.72,
-    expiry: "11/26",
-    cvc: "842",
-    zip: "92707",
-    type: "Auto-Refill Card",
-  },
-  {
-    id: "vc-3",
-    last4: "8841",
-    fullNumber: "5684 9812 7740 8841",
-    holder: "Alex Harrington",
-    limit: 1500,
-    spent: 61.31,
-    expiry: "05/26",
-    cvc: "319",
-    zip: "90017",
-    type: "Guest Access Card",
-  },
-];
-
 type CorpTxItem = {
   id: string;
   merchant: string;
   holder: string;
   amount: number;
   status: "Pending" | "Posted" | "Declined";
-  dateGroup: "Pending" | "8/8/2022";
+  dateGroup: string;
   badgeLetter?: string;
   category: string;
   cardLast4: string;
 };
 
-const INITIAL_CORP_TXS: CorpTxItem[] = [
-  {
-    id: "ctx-1",
-    merchant: "Great Airlines",
-    holder: "Niki Kim",
-    amount: 102.81,
-    status: "Pending",
-    dateGroup: "Pending",
-    category: "Airlines & Travel",
-    cardLast4: "6954",
-  },
-  {
-    id: "ctx-2",
-    merchant: "Best Eats",
-    holder: "Niki Kim",
-    amount: 57.91,
-    status: "Pending",
-    dateGroup: "Pending",
-    badgeLetter: "M",
-    category: "Restaurants & Dining",
-    cardLast4: "6954",
-  },
-  {
-    id: "ctx-3",
-    merchant: "Tech n’ Stuff",
-    holder: "Alex Harrington",
-    amount: 61.31,
-    status: "Pending",
-    dateGroup: "Pending",
-    category: "Electronics & IT",
-    cardLast4: "6954",
-  },
-  {
-    id: "ctx-4",
-    merchant: "Software OS",
-    holder: "Michael Ronzitti",
-    amount: 91.23,
-    status: "Declined",
-    dateGroup: "8/8/2022",
-    category: "Cloud & SaaS",
-    cardLast4: "6954",
-  },
-  {
-    id: "ctx-5",
-    merchant: "Food Restaraunt",
-    holder: "Drake Nguyen",
-    amount: 249.13,
-    status: "Posted",
-    dateGroup: "8/8/2022",
-    category: "Client Hospitality",
-    cardLast4: "6954",
-  },
-  {
-    id: "ctx-6",
-    merchant: "Great Airlines",
-    holder: "Natasha Rosasco",
-    amount: 10.38,
-    status: "Posted",
-    dateGroup: "8/8/2022",
-    category: "Airlines & Travel",
-    cardLast4: "6954",
-  },
-];
+type BudgetRow = {
+  name: string;
+  owner: string;
+  used: number;
+  cap: number;
+  active: boolean;
+};
+
+function parseDateValue(input: string): number {
+  const parsed = Date.parse(input);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function extractLast4(cardholder: string | undefined, fallback: string): string {
+  if (!cardholder) return fallback;
+  const match = cardholder.match(/(\d{4})\)?\s*$/);
+  return match?.[1] ?? fallback;
+}
+
+function extractHolder(cardholder: string | undefined, fallback: string): string {
+  if (!cardholder) return fallback;
+  return cardholder.replace(/\s*\(.*?\)\s*$/, "").trim() || fallback;
+}
+
+function buildVirtualCards(transactions: TransactionItem[], fallbackLast4: string): VirtualCardItem[] {
+  const grouped = new Map<string, { holder: string; last4: string; spent: number }>();
+  for (const tx of transactions) {
+    const holder = extractHolder(tx.cardholder, "Corporate Card Holder");
+    const last4 = extractLast4(tx.cardholder, fallbackLast4);
+    const key = `${holder}-${last4}`;
+    const prev = grouped.get(key) ?? { holder, last4, spent: 0 };
+    if (tx.amount < 0) prev.spent += Math.abs(tx.amount);
+    grouped.set(key, prev);
+  }
+
+  const built = Array.from(grouped.values())
+    .sort((a, b) => b.spent - a.spent)
+    .map((row, idx) => {
+      const floorLimit = Math.ceil(Math.max(1500, row.spent * 2) / 500) * 500;
+      const type: VirtualCardItem["type"] =
+        idx % 3 === 0 ? "Standard Card" : idx % 3 === 1 ? "Auto-Refill Card" : "Guest Access Card";
+      return {
+        id: `vc-gen-${row.last4}-${idx}`,
+        last4: row.last4,
+        fullNumber: `5684 9812 4571 ${row.last4}`,
+        holder: row.holder,
+        limit: floorLimit,
+        spent: Math.round(row.spent * 100) / 100,
+        expiry: "08/29",
+        cvc: "607",
+        zip: "92707",
+        type,
+      };
+    });
+
+  if (built.length > 0) return built;
+
+  return [
+    {
+      id: `vc-gen-${fallbackLast4}`,
+      last4: fallbackLast4,
+      fullNumber: `5684 9812 4571 ${fallbackLast4}`,
+      holder: "Corporate Card Holder",
+      limit: 5000,
+      spent: 0,
+      expiry: "08/29",
+      cvc: "607",
+      zip: "92707",
+      type: "Standard Card",
+    },
+  ];
+}
+
+function buildBudgetRows(transactions: CorpTxItem[]): BudgetRow[] {
+  const grouped = new Map<string, { used: number; owner: string }>();
+  for (const tx of transactions) {
+    if (tx.amount >= 0) continue;
+    const key = tx.category || "Uncategorized";
+    const prev = grouped.get(key) ?? { used: 0, owner: tx.holder || "Cardholder" };
+    prev.used += Math.abs(tx.amount);
+    if (tx.holder && tx.holder !== "Cardholder") prev.owner = tx.holder;
+    grouped.set(key, prev);
+  }
+
+  return Array.from(grouped.entries())
+    .map(([name, value]) => {
+      const used = Math.round(value.used * 100) / 100;
+      const cap = Math.ceil(Math.max(500, used * 1.35) / 100) * 100;
+      return { name, owner: value.owner, used, cap, active: true };
+    })
+    .sort((a, b) => b.used - a.used)
+    .slice(0, 8);
+}
 
 export function CorpCardApp({
   onGoHome,
@@ -178,13 +160,19 @@ export function CorpCardApp({
 }) {
   const [tab, setTab] = useState<CorpTab>(defaultTab);
   const [screen, setScreen] = useState<CorpScreen>("main");
-  const [virtualCards, setVirtualCards] = useState<VirtualCardItem[]>(INITIAL_VIRTUAL_CARDS);
-  const [selectedVirtual, setSelectedVirtual] = useState<VirtualCardItem>(INITIAL_VIRTUAL_CARDS[0]);
   const [selectedTx, setSelectedTx] = useState<CorpTxItem | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<AccountRecord | null>(null);
+  const fallbackCardDigits =
+    accounts.find((a) => a.id === "business-card")?.mask.replace(/\D/g, "") || "6954";
+  const generatedVirtualCards = useMemo(
+    () => buildVirtualCards(transactions, fallbackCardDigits),
+    [transactions, fallbackCardDigits],
+  );
+  const [virtualCards, setVirtualCards] = useState<VirtualCardItem[]>(generatedVirtualCards);
+  const [selectedVirtual, setSelectedVirtual] = useState<VirtualCardItem>(generatedVirtualCards[0]);
   const [editingVirtual, setEditingVirtual] = useState(false);
   const [editHolder, setEditHolder] = useState("Rosa Draplin");
   const [editLimit, setEditLimit] = useState("2500");
@@ -206,6 +194,19 @@ export function CorpCardApp({
     }
   }, [tab]);
 
+  useEffect(() => {
+    setVirtualCards((prev) => {
+      const customCards = prev.filter((c) => c.id.startsWith("vc-custom-"));
+      return [...customCards, ...generatedVirtualCards];
+    });
+  }, [generatedVirtualCards]);
+
+  useEffect(() => {
+    if (!selectedVirtual || !virtualCards.some((c) => c.id === selectedVirtual.id)) {
+      setSelectedVirtual(virtualCards[0]);
+    }
+  }, [virtualCards, selectedVirtual]);
+
   const openDetail = (card: VirtualCardItem) => {
     setSelectedVirtual(card);
     setScreen("detail");
@@ -214,7 +215,7 @@ export function CorpCardApp({
   const createVirtual = (type: VirtualCardItem["type"]) => {
     const rand4 = String(Math.floor(1000 + Math.random() * 9000));
     const card: VirtualCardItem = {
-      id: `vc-${Date.now()}`,
+      id: `vc-custom-${Date.now()}`,
       last4: rand4,
       fullNumber: `5684 9812 4571 ${rand4}`,
       holder: "Rosa Draplin",
@@ -233,22 +234,24 @@ export function CorpCardApp({
   const activeTitle = selectedAccount ? selectedAccount.shortName : "Corporate Card";
   const activeDigits = selectedAccount
     ? selectedAccount.mask.replace(/\D/g, "") || "6954"
-    : "6954";
+    : fallbackCardDigits;
 
-  const activeAccountTxs: CorpTxItem[] = selectedAccount
-    ? transactions
-        .filter((t) => t.accountId === selectedAccount.id)
-        .map((t) => ({
-          id: t.id,
-          merchant: t.merchant,
-          holder: t.cardholder ?? t.category,
-          amount: Math.abs(t.amount),
-          status: t.status === "Pending" ? "Pending" : "Posted",
-          dateGroup: t.status === "Pending" ? "Pending" : "8/8/2022",
-          category: t.category,
-          cardLast4: activeDigits,
-        }))
-    : INITIAL_CORP_TXS;
+  const focusedAccountId = selectedAccount?.id ?? accounts.find((a) => a.id === "business-card")?.id;
+  const activeAccountTxs: CorpTxItem[] = transactions
+    .filter((t) => (focusedAccountId ? t.accountId === focusedAccountId : true))
+    .sort((a, b) => parseDateValue(b.date) - parseDateValue(a.date))
+    .map((t) => ({
+      id: t.id,
+      merchant: t.merchant,
+      holder: extractHolder(t.cardholder, "Cardholder"),
+      amount: t.amount,
+      status: t.status === "Pending" ? "Pending" : "Posted",
+      dateGroup: t.status === "Pending" ? "Pending" : t.date,
+      category: t.category,
+      cardLast4: extractLast4(t.cardholder, activeDigits),
+    }));
+
+  const budgetRows = useMemo(() => buildBudgetRows(activeAccountTxs), [activeAccountTxs]);
 
   const filteredTxs = activeAccountTxs.filter((t) => {
     if (!searchQuery.trim()) return true;
@@ -528,7 +531,7 @@ export function CorpCardApp({
                 accounts={accounts}
               />
             )}
-            {tab === "budgets" && <CorpBudgets />}
+            {tab === "budgets" && <CorpBudgets budgets={budgetRows} />}
             {tab === "virtual" && (
               <CorpVirtualList
                 cards={virtualCards}
@@ -685,7 +688,7 @@ export function CorpCardApp({
                   selectedTx.status === "Declined" ? "text-[#b9382c]" : "text-[#0d1f33]"
                 }`}
               >
-                ${selectedTx.amount.toFixed(2)}
+                {formatCurrency(selectedTx.amount, true)}
               </p>
               <p
                 className={`mt-0.5 text-[12px] font-semibold ${
@@ -991,7 +994,17 @@ function CorpTransactions({
   onSelectTx: (tx: CorpTxItem) => void;
 }) {
   const pending = transactions.filter((t) => t.dateGroup === "Pending");
-  const posted = transactions.filter((t) => t.dateGroup !== "Pending");
+  const postedByDate = transactions
+    .filter((t) => t.dateGroup !== "Pending")
+    .reduce<Record<string, CorpTxItem[]>>((acc, tx) => {
+      const key = tx.dateGroup;
+      if (!acc[key]) acc[key] = [];
+      acc[key].push(tx);
+      return acc;
+    }, {});
+  const postedDates = Object.keys(postedByDate).sort(
+    (a, b) => parseDateValue(b) - parseDateValue(a),
+  );
 
   return (
     <div className="boc-pop px-4 pt-4">
@@ -1019,7 +1032,7 @@ function CorpTransactions({
 
                 <span className="shrink-0 text-right">
                   <span className="block text-[14px] font-bold tabular-nums text-[#a3adb8]">
-                    ${tx.amount.toFixed(2)}
+                    {formatCurrency(tx.amount, true)}
                   </span>
                   <span className="mt-0.5 block text-[12px] font-medium text-[#b0b8c2]">
                     Pending
@@ -1032,50 +1045,62 @@ function CorpTransactions({
           ))}
         </ul>
 
-        {/* 8/8/2022 group */}
-        <h3 className="mt-6 text-[14px] font-extrabold text-[#0d1f33]">8/8/2022</h3>
-        <ul className="mt-2 divide-y divide-[#f3f5f8]">
-          {posted.map((tx, idx) => {
-            const isDeclined = tx.status === "Declined";
-            return (
-              <li key={tx.id} className="anim-row" style={{ animationDelay: `${(idx + 3) * 65}ms` }}>
-                <button
-                  type="button"
-                  onClick={() => onSelectTx(tx)}
-                  className="flex w-full items-center gap-3.5 py-3.5 text-left transition-colors active:bg-[#f8fafc]"
-                >
-                  <TxBadge badgeLetter={tx.badgeLetter} muted={false} />
-
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px] font-bold text-[#0d1f33]">
-                      {tx.merchant}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[12.5px] font-medium text-[#6e7a86]">
-                      {tx.holder}
-                    </span>
-                  </span>
-
-                  <span className="shrink-0 text-right">
-                    <span
-                      className={`block text-[14px] font-bold tabular-nums ${
-                        isDeclined ? "text-[#b9382c]" : "text-[#0d1f33]"
-                      }`}
+        {postedDates.map((date, dateIdx) => (
+          <div key={date}>
+            <h3 className="mt-6 text-[14px] font-extrabold text-[#0d1f33]">{date}</h3>
+            <ul className="mt-2 divide-y divide-[#f3f5f8]">
+              {postedByDate[date].map((tx, idx) => {
+                const isDeclined = tx.status === "Declined";
+                const isCredit = tx.amount > 0;
+                return (
+                  <li
+                    key={tx.id}
+                    className="anim-row"
+                    style={{ animationDelay: `${(dateIdx * 4 + idx + 3) * 65}ms` }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectTx(tx)}
+                      className="flex w-full items-center gap-3.5 py-3.5 text-left transition-colors active:bg-[#f8fafc]"
                     >
-                      ${tx.amount.toFixed(2)}
-                    </span>
-                    {isDeclined && (
-                      <span className="mt-0.5 block text-[12px] font-semibold text-[#b9382c]">
-                        Declined
-                      </span>
-                    )}
-                  </span>
+                      <TxBadge badgeLetter={tx.badgeLetter} muted={false} />
 
-                  <ChevronRightDark />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-bold text-[#0d1f33]">
+                          {tx.merchant}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[12.5px] font-medium text-[#6e7a86]">
+                          {tx.holder}
+                        </span>
+                      </span>
+
+                      <span className="shrink-0 text-right">
+                        <span
+                          className={`block text-[14px] font-bold tabular-nums ${
+                            isDeclined
+                              ? "text-[#b9382c]"
+                              : isCredit
+                                ? "text-[#1e7b45]"
+                                : "text-[#0d1f33]"
+                          }`}
+                        >
+                          {formatCurrency(tx.amount, true)}
+                        </span>
+                        {isDeclined && (
+                          <span className="mt-0.5 block text-[12px] font-semibold text-[#b9382c]">
+                            Declined
+                          </span>
+                        )}
+                      </span>
+
+                      <ChevronRightDark />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -1297,10 +1322,20 @@ function CorpOverview({
 /* 3. BUDGETS TAB                                                     */
 /* ------------------------------------------------------------------ */
 
-function CorpBudgets() {
+function CorpBudgets({ budgets }: { budgets: BudgetRow[] }) {
+  if (budgets.length === 0) {
+    return (
+      <div className="boc-pop px-4 pt-4">
+        <div className="rounded-[16px] bg-white p-4 text-[13px] text-[#52606d] shadow-[0_2px_14px_rgba(13,31,51,0.04)]">
+          Budget categories will appear after transaction history is generated.
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="boc-pop space-y-3 px-4 pt-4">
-      {BUDGETS.map((b) => {
+      {budgets.map((b) => {
         const pct = Math.min(100, Math.round((b.used / b.cap) * 100));
         return (
           <div
