@@ -46,8 +46,6 @@ import {
 } from "../components/icons";
 import {
   formatCurrency,
-  INITIAL_ACCOUNTS,
-  INITIAL_TRANSACTIONS,
   type AccountRecord,
   type TransactionItem,
 } from "../data/dashboardData";
@@ -118,7 +116,7 @@ function loadStored<T>(key: string, fallback: T): T {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as T;
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
+    return Array.isArray(parsed) ? parsed : fallback;
   } catch {
     return fallback;
   }
@@ -136,7 +134,7 @@ function readActiveCustomer(): ActiveCustomer {
   } catch {
     /* fallback */
   }
-  return { name: "Marina Solano" };
+  return { name: "Account Holder" };
 }
 
 function customerInitials(name: string): string {
@@ -177,8 +175,8 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     const syncAll = () => {
       setActiveCustomer(readActiveCustomer());
       setIsProfileLocked(isPrimaryProfileRestricted());
-      setAccounts(loadStored(ACCOUNTS_KEY, INITIAL_ACCOUNTS));
-      setTransactions(loadStored(TRANSACTIONS_KEY, INITIAL_TRANSACTIONS));
+      setAccounts(loadStored(ACCOUNTS_KEY, [] as AccountRecord[]));
+      setTransactions(loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]));
     };
     window.addEventListener("storage", syncAll);
     window.addEventListener("focus", syncAll);
@@ -191,10 +189,10 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   }, []);
 
   const [accounts, setAccounts] = useState<AccountRecord[]>(() =>
-    loadStored(ACCOUNTS_KEY, INITIAL_ACCOUNTS),
+    loadStored(ACCOUNTS_KEY, [] as AccountRecord[]),
   );
   const [transactions, setTransactions] = useState<TransactionItem[]>(() =>
-    loadStored(TRANSACTIONS_KEY, INITIAL_TRANSACTIONS),
+    loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]),
   );
 
   useEffect(() => {
@@ -222,8 +220,8 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     } catch {
       /* ignore */
     }
-    setAccounts(INITIAL_ACCOUNTS);
-    setTransactions(INITIAL_TRANSACTIONS);
+    setAccounts([]);
+    setTransactions([]);
     setProfileOpen(false);
   };
   const [modal, setModal] = useState<ActionModalKind>(null);
@@ -530,6 +528,54 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                 className="rounded-full border border-[#cdd7de] px-6 py-2.5 text-[12px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
               >
                 Banc of California Home
+              </a>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (accounts.length === 0) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#f2f5f8] font-sans text-[#12242f]">
+        <header className="border-b border-[#e2e7ec] bg-white px-6 py-4">
+          <div className="mx-auto flex max-w-[1200px] items-center justify-between">
+            <img src="/boc-logo-dark.svg" alt="Banc of California" className="h-8 w-auto" />
+            <div className="flex items-center gap-4">
+              <a href="#/admin" className="text-[12px] font-bold text-[#007db6] hover:underline">
+                Admin Console
+              </a>
+              <a href="#/signin" className="text-[12px] font-bold text-[#51606c] hover:underline">
+                Sign Out
+              </a>
+            </div>
+          </div>
+        </header>
+        <main className="flex flex-1 items-center justify-center px-4 py-16">
+          <div className="w-full max-w-md rounded-2xl border border-[#e2e7ec] bg-white p-8 text-center shadow-[0_8px_28px_rgba(1,26,41,0.06)]">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#eaf5fb] text-[#007db6]">
+              <LandmarkIcon className="h-6 w-6" />
+            </div>
+            <h1 className="mt-4 font-display text-[20px] font-bold text-[#011a29]">
+              No accounts provisioned yet
+            </h1>
+            <p className="mt-2 text-[13px] leading-relaxed text-[#51606c]">
+              There are currently no active accounts for <strong className="text-[#12242f]">{activeCustomer.name}</strong>.
+              Create a customer or open an account in the Admin Console to populate this dashboard.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <a
+                href="#/admin/customers"
+                className="rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
+              >
+                Open Admin Console
+              </a>
+              <a
+                href="#/open-account"
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[12px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Open an Account
               </a>
             </div>
           </div>

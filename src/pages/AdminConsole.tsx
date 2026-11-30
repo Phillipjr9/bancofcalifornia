@@ -418,37 +418,50 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       const stepDays =
         newCustomer.historyCadence === "daily" ? 1 : newCustomer.historyCadence === "weekly" ? 7 : 30;
       const depositMerchants = [
-        { merchant: "Direct Deposit · Payroll", category: "Payroll", memo: "ACH Direct Deposit" },
-        { merchant: "ACH Credit · Client Settlement", category: "Deposits", memo: "Electronic Settlement" },
+        { merchant: "Direct Deposit · Payroll", category: "Payroll", method: "ACH" as const, memo: "ACH Direct Deposit" },
+        { merchant: "Zelle Payment Received", category: "Transfers", method: "Zelle®" as const, memo: "Instant P2P Credit" },
+        { merchant: "ACH Credit · Client Settlement", category: "Deposits", method: "ACH" as const, memo: "Electronic Settlement" },
+        { merchant: "Merchant Refund · Credit", category: "Refunds", method: "Debit Card" as const, memo: "Card Merchant Refund" },
       ];
       const purchaseMerchants = [
-        { merchant: "Whole Foods Market", category: "Groceries", memo: "POS Debit Card Purchase" },
-        { merchant: "Chevron Station #412", category: "Fuel & Transit", memo: "POS Debit Card Purchase" },
-        { merchant: "Southern California Edison", category: "Utilities", memo: "Recurring Utility Payment" },
-        { merchant: "Amazon Marketplace", category: "Retail", memo: "Online Debit Purchase" },
+        { merchant: "Whole Foods Market", category: "Groceries", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Starbucks Coffee #1842", category: "Dining", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Chevron Station #412", category: "Fuel & Transit", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Southern California Edison", category: "Utilities", method: "ACH" as const, memo: "Recurring Utility Payment" },
+        { merchant: "Amazon Marketplace", category: "Retail", method: "Debit Card" as const, memo: "Online Debit Purchase" },
+        { merchant: "Trader Joe's #148", category: "Groceries", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "AT&T Wireless Autopay", category: "Telecom", method: "ACH" as const, memo: "Monthly Autopay" },
+        { merchant: "Target Store #2291", category: "Retail", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
       ];
+      const perAccountCount: Record<string, number> = {};
       const cursor = new Date(opened);
       cursor.setUTCDate(cursor.getUTCDate() + stepDays);
       for (let eventIndex = 0; cursor <= now && initialTransactions.length < 5000; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
-        const account = provisionedAccounts[eventIndex % provisionedAccounts.length];
-        const purchase = Math.round((18 + ((eventIndex * 31) % 160)) * 100) / 100;
-        const isDeposit = eventIndex % 3 === 0;
-        const tpl = isDeposit
-          ? depositMerchants[eventIndex % depositMerchants.length]
-          : purchaseMerchants[eventIndex % purchaseMerchants.length];
-        initialTransactions.push({
-          id: `tx-cust-${Date.now()}-${eventIndex}`,
-          accountId: account.id,
-          date: cursor.toISOString().slice(0, 10),
-          merchant: tpl.merchant,
-          category: tpl.category,
-          method: isDeposit ? "ACH" : "Debit Card",
-          amount: isDeposit ? purchase * 8 : -purchase,
-          status: "Posted",
-          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
-          memo: tpl.memo,
-        });
+        for (const account of provisionedAccounts) {
+          if (initialTransactions.length >= 5000) break;
+          const accIdx = perAccountCount[account.id] ?? 0;
+          perAccountCount[account.id] = accIdx + 1;
+          const purchase = Math.round((9.5 + ((accIdx * 31 + eventIndex * 17) % 165) + (accIdx % 4) * 0.25) * 100) / 100;
+          // Every account gets a realistic everyday mix: ~1 deposit (+) for every 2 debits (-)
+          const isDeposit = accIdx % 3 === 1;
+          const tpl = isDeposit
+            ? depositMerchants[accIdx % depositMerchants.length]
+            : purchaseMerchants[accIdx % purchaseMerchants.length];
+          initialTransactions.push({
+            id: `tx-cust-${Date.now()}-${eventIndex}-${accIdx}-${account.id}`,
+            accountId: account.id,
+            date: cursor.toISOString().slice(0, 10),
+            merchant: tpl.merchant,
+            category: tpl.category,
+            method: tpl.method,
+            amount: isDeposit ? Math.round(purchase * 6 * 100) / 100 : -purchase,
+            status: "Posted",
+            reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+            memo: tpl.memo,
+          });
+        }
       }
+      initialTransactions.sort((a, b) => b.date.localeCompare(a.date));
     }
 
     const totalDepositBalance = provisionedAccounts
@@ -461,6 +474,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       name: newCustomer.name.trim(),
       segment: newCustomer.segment,
       email: newCustomer.email.trim(),
+      username: newCustomer.username.trim() || newCustomer.email.trim().split("@")[0],
+      password: newCustomer.password.trim(),
       phone: newCustomer.phone.trim() || "Not provided",
       city: newCustomer.city.trim() || "Not provided",
       since: sinceLabel,
@@ -603,31 +618,37 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     const stepDays = historyCadence === "daily" ? 1 : historyCadence === "weekly" ? 7 : historyCadence === "monthly" ? 30 : 365;
     const maxEvents = 10000;
     const generated: TransactionItem[] = [];
+    const perAccountCount: Record<string, number> = {};
     for (let cursor = new Date(start), eventIndex = 0; cursor <= end && generated.length < maxEvents; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
-      for (let slot = 0; slot < historyPerPeriod && generated.length < maxEvents; slot++) {
-        const account = eligible[eventIndex % eligible.length];
+      for (const account of eligible) {
         const opening = account.openedDate ? new Date(`${account.openedDate}T12:00:00Z`) : null;
         if (opening && cursor < opening) continue;
-        const purchase = Math.round((12 + ((eventIndex * 37 + slot * 19) % 174) + slot * 0.25) * 100) / 100;
-        const isDeposit = (eventIndex + slot) % 3 === 0;
-        const amount = isDeposit ? purchase * 10 : -purchase;
-        const template = isDeposit
-          ? depositMerchants[(eventIndex + slot) % depositMerchants.length]
-          : purchaseMerchants[(eventIndex + slot) % purchaseMerchants.length];
-        generated.push({
-          id: `tx-hist-${Date.now()}-${eventIndex}-${slot}`,
-          accountId: account.id,
-          date: cursor.toISOString().slice(0, 10),
-          merchant: template.merchant,
-          category: template.category,
-          method: isDeposit ? "ACH" : "Debit Card",
-          amount,
-          status: "Posted",
-          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
-          memo: template.memo,
-        });
+        for (let slot = 0; slot < historyPerPeriod && generated.length < maxEvents; slot++) {
+          const accIdx = perAccountCount[account.id] ?? 0;
+          perAccountCount[account.id] = accIdx + 1;
+          const purchase = Math.round((12 + ((accIdx * 37 + slot * 19 + eventIndex * 11) % 174) + (slot % 4) * 0.25) * 100) / 100;
+          // Every account gets a realistic everyday mix: ~1 deposit (+) for every 2 debits (-)
+          const isDeposit = accIdx % 3 === 1;
+          const amount = isDeposit ? Math.round(purchase * 6 * 100) / 100 : -purchase;
+          const template = isDeposit
+            ? depositMerchants[accIdx % depositMerchants.length]
+            : purchaseMerchants[accIdx % purchaseMerchants.length];
+          generated.push({
+            id: `tx-hist-${Date.now()}-${eventIndex}-${accIdx}-${slot}-${account.id}`,
+            accountId: account.id,
+            date: cursor.toISOString().slice(0, 10),
+            merchant: template.merchant,
+            category: template.category,
+            method: isDeposit ? "ACH" : "Debit Card",
+            amount,
+            status: "Posted",
+            reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+            memo: template.memo,
+          });
+        }
       }
     }
+    generated.sort((a, b) => b.date.localeCompare(a.date));
     setAdminTransactions((prev) => [...generated, ...prev]);
     pushAudit("Ledger history injected", `${generated.length} backdated transaction(s) generated from ${historyStart} through ${historyEnd} at ${historyCadence} cadence.`);
     notify(`${generated.length} ledger transactions generated.`);
@@ -852,10 +873,27 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const resetAdminDemo = () => {
     try {
-      const keys = ["customers", "customers-v2", "approvals", "exceptions", "cards", "audit", "staff", "staff-v2", "draft-rates", "rates", "features"];
+      const keys = [
+        "customers",
+        "customers-v2",
+        "approvals",
+        "approvals-v2",
+        "exceptions",
+        "exceptions-v2",
+        "cards",
+        "cards-v2",
+        "audit",
+        "audit-v2",
+        "staff",
+        "staff-v2",
+        "draft-rates",
+        "rates",
+        "features",
+      ];
       keys.forEach((k) => window.localStorage.removeItem(`banc-admin:${k}`));
       window.localStorage.removeItem(SHARED_ACCOUNTS_KEY);
       window.localStorage.removeItem(SHARED_TRANSACTIONS_KEY);
+      window.localStorage.removeItem("boc-active-customer");
     } catch {
       /* ignore */
     }
@@ -956,10 +994,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   useEffect(() => {
     const onHydrated = () => {
       setCustomers(readDemoState("customers-v2", ADMIN_CUSTOMERS));
+      setApprovals(readDemoState("approvals-v2", []));
+      setExceptions(readDemoState("exceptions-v2", []));
+      setCards(readDemoState("cards-v2", []));
       setStaff(readDemoState("staff-v2", ADMIN_STAFF));
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
-      setAudit(readDemoState("audit", SEED_AUDIT));
+      setAudit(readDemoState("audit-v2", SEED_AUDIT));
     };
     window.addEventListener("boc-db-hydrated", onHydrated);
     return () => window.removeEventListener("boc-db-hydrated", onHydrated);

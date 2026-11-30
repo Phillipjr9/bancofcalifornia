@@ -363,15 +363,28 @@ function HomeScreen({
 }) {
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? accounts : accounts.slice(0, 5);
+  const activeName = (() => {
+    try {
+      const raw = window.localStorage.getItem("boc-active-customer");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { name?: string };
+        if (parsed?.name) return parsed.name;
+      }
+    } catch {
+      /* ignore */
+    }
+    return "Account Holder";
+  })();
+  const firstName = activeName.split(" ")[0] || "Account Holder";
 
   return (
     <div className="boc-pop">
       <div className="h-2 bg-[#f0f2f4]" aria-hidden />
 
       <div className="px-4 pt-3.5">
-        <h1 className="text-[21px] font-bold text-[#12242f]">Welcome, Marina</h1>
+        <h1 className="text-[21px] font-bold text-[#12242f]">Welcome, {firstName}</h1>
         <p className="mt-0.5 text-[13.5px] text-[#5b6770]">
-          Last Login: 01/06/2026 03:37:51 PM CST
+          Last Login: {new Date().toLocaleDateString("en-US")}
         </p>
       </div>
 
@@ -530,14 +543,15 @@ function AccountScreen({
   onOpenModal: (m: ActionModalKind) => void;
 }) {
   const [showNumbers, setShowNumbers] = useState(false);
-  const [showAllTx, setShowAllTx] = useState(false);
+  const [visibleTxCount, setVisibleTxCount] = useState(5);
   const [showCardArt, setShowCardArt] = useState(false);
 
   const isLoan = account.kind === "loan";
   const heroValue = isLoan || account.id === "business-card" ? account.balance : account.available;
   const heroLabel = account.kind === "deposit" ? "Available Balance" : "Current Balance";
   const displayName = MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
-  const lastFive = showAllTx ? transactions : transactions.slice(0, 5);
+  const lastFive = transactions.slice(0, visibleTxCount);
+  const hasMoreTx = visibleTxCount < transactions.length;
 
   return (
     <div className="boc-pop">
@@ -587,15 +601,23 @@ function AccountScreen({
       <div className="pt-4">
         <div className="flex items-center justify-between px-4">
           <h2 className="text-[15.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
-            {showAllTx ? `ALL TRANSACTIONS (${transactions.length})` : "LAST 5 TRANSACTIONS"}
+            {visibleTxCount > 5
+              ? `TRANSACTIONS (${lastFive.length} OF ${transactions.length})`
+              : "LAST 5 TRANSACTIONS"}
           </h2>
-          <button
-            type="button"
-            onClick={() => setShowAllTx(!showAllTx)}
-            className="text-[15px] font-medium text-[#005a8c]"
-          >
-            {showAllTx ? "Show Last 5" : "View All"}
-          </button>
+          {transactions.length > 5 && (
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleTxCount((prev) =>
+                  prev >= transactions.length ? 5 : Math.min(transactions.length, prev === 5 ? 20 : prev + 20),
+                )
+              }
+              className="text-[15px] font-medium text-[#005a8c]"
+            >
+              {hasMoreTx ? `Show ${Math.min(20, transactions.length - visibleTxCount)} More` : "Show Last 5"}
+            </button>
+          )}
         </div>
 
         {lastFive.length === 0 ? (
@@ -709,7 +731,23 @@ function AccountScreen({
 
         {showCardArt && (
           <div className="mt-4">
-            <BancCard holder="Marina Solano" last4="4821" expiry="08/29" variant="debit" />
+            <BancCard
+              holder={(() => {
+                try {
+                  const raw = window.localStorage.getItem("boc-active-customer");
+                  if (raw) {
+                    const parsed = JSON.parse(raw) as { name?: string };
+                    if (parsed?.name) return parsed.name;
+                  }
+                } catch {
+                  /* ignore */
+                }
+                return "Account Holder";
+              })()}
+              last4="4821"
+              expiry="08/29"
+              variant="debit"
+            />
           </div>
         )}
       </div>

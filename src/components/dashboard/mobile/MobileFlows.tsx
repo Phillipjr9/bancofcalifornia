@@ -7,6 +7,22 @@ import { UsersIcon } from "../DashboardIcons";
 import { FdicStrip, MobileBrandLockup } from "./MobileApp";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "../TransactionAnimations";
 
+function getActiveCustomerProfile(): { name: string; email: string } {
+  try {
+    const raw = window.localStorage.getItem("boc-active-customer");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { name?: string; email?: string };
+      return {
+        name: parsed?.name || "Account Holder",
+        email: parsed?.email || "account@bancofcal.com",
+      };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { name: "Account Holder", email: "account@bancofcal.com" };
+}
+
 function CameraIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -97,9 +113,9 @@ export function DepositScreen({
   onClose: () => void;
 }) {
   const depositAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const [accountId, setAccountId] = useState<AccountId>("checking");
-  const [front, setFront] = useState(false);
-  const [back, setBack] = useState(false);
+  const [accountId, setAccountId] = useState<AccountId>(depositAccounts[0]?.id ?? "checking");
+  const [frontPreview, setFrontPreview] = useState<string | null>(null);
+  const [backPreview, setBackPreview] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [editingAmount, setEditingAmount] = useState(false);
   const [done, setDone] = useState(false);
@@ -108,28 +124,28 @@ export function DepositScreen({
 
   const account = accounts.find((a) => a.id === accountId) ?? depositAccounts[0];
   const parsed = Number.parseFloat(amount);
-  const ready = front && back && !Number.isNaN(parsed) && parsed > 0 && parsed <= 2500;
+  const ready = Boolean(account && frontPreview && backPreview && !Number.isNaN(parsed) && parsed > 0 && parsed <= 2500);
 
-  const handleCapture = (side: "front" | "back") => {
+  const handlePhotoChange = (side: "front" | "back", file: File | null) => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
     if (side === "front") {
-      const next = !front;
-      setFront(next);
-      if (next && !amount) setAmount("450.00");
+      if (frontPreview) URL.revokeObjectURL(frontPreview);
+      setFrontPreview(url);
     } else {
-      const next = !back;
-      setBack(next);
-      if (next && !amount) setAmount("450.00");
+      if (backPreview) URL.revokeObjectURL(backPreview);
+      setBackPreview(url);
     }
   };
 
   const submit = () => {
-    if (!ready) return;
+    if (!ready || !account) return;
     onExecuteTransfer({
       fromId: "external",
-      toId: accountId,
+      toId: account.id,
       amount: parsed,
-      memo: "Mobile check deposit (front & back endorsed)",
-      merchantLabel: "Mobile Check Deposit #1094",
+      memo: "Mobile check deposit (front & back captured)",
+      merchantLabel: "Mobile Check Deposit",
       method: "Mobile Deposit",
     });
     setDone(true);
@@ -143,8 +159,8 @@ export function DepositScreen({
           rows={[
             ["Deposit to", `${account.name} (${account.mask})`],
             ["Amount", formatCurrency(parsed || 0)],
-            ["Check", "#1094 · front & back captured"],
-            ["Receipt", "marina.solano@example.com"],
+            ["Check", "Front & back captured"],
+            ["Receipt", getActiveCustomerProfile().email],
           ]}
           confirmLabel={`Confirm Deposit · ${formatCurrency(parsed || 0)}`}
           onConfirm={() => {
@@ -189,7 +205,7 @@ export function DepositScreen({
           <h2 className="mt-5 text-[19px] font-bold text-[#12242f]">Check Deposit Submitted</h2>
           <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
             {formatCurrency(parsed)} deposited to {account.name} ({account.mask}). Confirmation
-            emailed to <strong className="text-[#12242f]">marina.solano@example.com</strong>.
+            emailed to <strong className="text-[#12242f]">{getActiveCustomerProfile().email}</strong>.
           </p>
           <button
             type="button"
@@ -233,38 +249,43 @@ export function DepositScreen({
 
           <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
 
-          {/* Front Check & Back Check capture tiles */}
+          {/* Front Check & Back Check capture tiles (real camera / photo upload) */}
           <div className="grid grid-cols-2 divide-x divide-[#e4e7eb] border-y border-[#e4e7eb]">
             {(
               [
-                { side: "front", label: "Front Check", captured: front },
-                { side: "back", label: "Back Check", captured: back },
+                { side: "front", label: "Front Check", preview: frontPreview },
+                { side: "back", label: "Back Check", preview: backPreview },
               ] as const
             ).map((tile) => (
               <div key={tile.label} className="px-4 py-5">
-                <button
-                  type="button"
-                  onClick={() => handleCapture(tile.side)}
-                  className={`relative flex h-24 w-full flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg transition-colors ${
-                    tile.captured
+                <label
+                  className={`relative flex h-24 w-full cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg transition-colors ${
+                    tile.preview
                       ? "border border-[#1e7b45]/40 bg-[#f2fbf6]"
                       : "bg-[#f0f2f4] active:bg-[#e3e8ec]"
                   }`}
                 >
-                  {tile.captured ? (
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="sr-only"
+                    onChange={(e) => handlePhotoChange(tile.side, e.target.files?.[0] ?? null)}
+                  />
+                  {tile.preview ? (
                     <>
-                      <CheckCircleIcon className="h-6 w-6 text-[#1e7b45]" />
-                      <span className="font-mono text-[10px] font-bold text-[#12242f]">
-                        {tile.side === "front" ? "CHK #1094 · $450.00" : "ENDORSED: M. SOLANO"}
-                      </span>
-                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e7b45]">
-                        Captured (Tap to retake)
+                      <img src={tile.preview} alt={tile.label} className="h-full w-full object-cover" />
+                      <span className="absolute bottom-1 rounded-full bg-[#12242f]/80 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">
+                        Retake
                       </span>
                     </>
                   ) : (
-                    <CameraIcon className="h-7 w-7 text-[#005a8c]" />
+                    <>
+                      <CameraIcon className="h-7 w-7 text-[#005a8c]" />
+                      <span className="text-[10px] font-semibold text-[#5b6770]">Open Camera</span>
+                    </>
                   )}
-                </button>
+                </label>
                 <p className="mt-3 text-[15.5px] font-extrabold text-[#12242f]">{tile.label}</p>
               </div>
             ))}
@@ -314,13 +335,12 @@ export function DepositScreen({
           </div>
           <div className="min-h-[220px] bg-[#f4f5f7] px-4 py-4">
             <p className="text-[13.5px] text-[#5b6770]">
-              A receipt will be emailed to{" "}
-              <span className="font-semibold text-[#12242f]">marina.solano@example.com</span>
+              A deposit receipt will be sent to your email address on file.
             </p>
-            {(!front || !back) && (
+            {(!frontPreview || !backPreview) && (
               <p className="mt-3 text-[12px] text-[#7a8894]">
-                Tip: Tap <strong>Front Check</strong> and <strong>Back Check</strong> above to
-                simulate check photo capture, then tap <strong>Continue</strong> below.
+                Tap <strong>Front Check</strong> and <strong>Back Check</strong> above to open your
+                camera, enter the exact check amount, then tap <strong>Continue</strong> below.
               </p>
             )}
           </div>
@@ -592,10 +612,10 @@ export function MobileTransferScreen({
   onClose: () => void;
 }) {
   const transferable = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const [fromId, setFromId] = useState<AccountId>("checking");
-  const [toId, setToId] = useState<AccountId>("savings");
-  const [sendOn, setSendOn] = useState("02/26/2026");
-  const [amount, setAmount] = useState("250.00");
+  const [fromId, setFromId] = useState<AccountId>(transferable[0]?.id ?? "checking");
+  const [toId, setToId] = useState<AccountId>(transferable[1]?.id ?? transferable[0]?.id ?? "savings");
+  const [sendOn, setSendOn] = useState(new Date().toLocaleDateString("en-US"));
+  const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("Internal transfer");
   const [frequency, setFrequency] = useState("One Time");
   const [done, setDone] = useState(false);
@@ -604,15 +624,45 @@ export function MobileTransferScreen({
 
   const fromAcc = accounts.find((a) => a.id === fromId) ?? transferable[0];
   const toAcc = accounts.find((a) => a.id === toId) ?? transferable[1];
+
+  if (transferable.length < 2 || !fromAcc || !toAcc) {
+    return (
+      <div className="boc-pop">
+        <div className="flex items-center justify-between bg-[#164b66] px-4 py-3 text-white">
+          <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-[14px] font-medium">
+            <ArrowLeftIcon className="h-4 w-4" /> Back
+          </button>
+          <span className="text-[15px] font-bold">Transfer Money</span>
+          <span className="w-12" />
+        </div>
+        <div className="px-4 py-10 text-center">
+          <div className="mx-auto max-w-xs rounded-[14px] bg-white p-6 shadow-sm ring-1 ring-[#12242f]/8">
+            <p className="text-[15px] font-bold text-[#12242f]">Internal transfers need 2 accounts</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-[#4f6472]">
+              You currently have {transferable.length} eligible deposit account{transferable.length === 1 ? "" : "s"}. Add another deposit account to transfer funds between accounts.
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-5 w-full rounded-[10px] bg-[#195876] py-2.5 text-[14px] font-semibold text-white"
+            >
+              Back to Accounts
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const parsed = Number.parseFloat(amount);
   const ready =
-    fromId !== toId && !Number.isNaN(parsed) && parsed > 0 && parsed <= fromAcc.available;
+    fromAcc.id !== toAcc.id && !Number.isNaN(parsed) && parsed > 0 && parsed <= fromAcc.available;
 
   const submit = () => {
     if (!ready) return;
     onExecuteTransfer({
-      fromId,
-      toId,
+      fromId: fromAcc.id,
+      toId: toAcc.id,
       amount: parsed,
       memo: memo.trim() || `Mobile transfer (${frequency})`,
       merchantLabel: `Transfer ${fromAcc.shortName} → ${toAcc.shortName}`,
@@ -1059,7 +1109,7 @@ export function DeliveryScreen({
   accounts: AccountRecord[];
   onClose: () => void;
 }) {
-  const [email, setEmail] = useState("marina.solano@example.com");
+  const [email, setEmail] = useState(() => getActiveCustomerProfile().email);
   const [editingEmail, setEditingEmail] = useState(false);
   const [docType, setDocType] = useState<"statements" | "tax">("statements");
   const [enableAll, setEnableAll] = useState(true);
@@ -1158,7 +1208,7 @@ export function DeliveryScreen({
         <p className="mt-6 text-[13.5px] text-[#3c4c58]">
           Portfolio:{" "}
           <strong className="font-bold text-[#12242f]">
-            MARINA SOLANO — PERSONAL &amp; COMMERCIAL (#884920)
+            {getActiveCustomerProfile().name.toUpperCase()} — PERSONAL &amp; COMMERCIAL
           </strong>
         </p>
 
