@@ -696,19 +696,28 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     generated.sort((a, b) => b.date.localeCompare(a.date));
     const nextTransactions = [...generated, ...baseExisting];
     setAdminTransactions(nextTransactions);
-    setAdminAccounts((prev) =>
-      prev.map((acc) => {
-        if (!affectedIds.has(acc.id)) return acc;
-        const txSum = Math.round(
-          nextTransactions
-            .filter((t) => t.accountId === acc.id)
-            .reduce((sum, t) => sum + t.amount, 0) * 100,
-        ) / 100;
-        return {
-          ...acc,
-          balance: txSum,
-          available: acc.kind === "credit" ? Math.max(0, (acc.creditLimit ?? 25000) - Math.max(0, txSum)) : txSum,
-        };
+    const updatedAccounts = adminAccounts.map((acc) => {
+      if (!affectedIds.has(acc.id)) return acc;
+      const txSum = Math.round(
+        nextTransactions
+          .filter((t) => t.accountId === acc.id)
+          .reduce((sum, t) => sum + t.amount, 0) * 100,
+      ) / 100;
+      return {
+        ...acc,
+        balance: txSum,
+        available: acc.kind === "credit" ? Math.max(0, (acc.creditLimit ?? 25000) - Math.max(0, txSum)) : txSum,
+      };
+    });
+    setAdminAccounts(updatedAccounts);
+    setCustomers((prev) =>
+      prev.map((c) => {
+        const owned = updatedAccounts.filter(
+          (a) => a.entityName?.toLowerCase() === c.name.toLowerCase() && a.kind === "deposit",
+        );
+        if (owned.length === 0) return c;
+        const totalBal = Math.round(owned.reduce((sum, a) => sum + a.balance, 0) * 100) / 100;
+        return { ...c, balance: totalBal };
       }),
     );
     pushAudit("Ledger history injected", `${generated.length} backdated transaction(s) generated from ${historyStart} through ${historyEnd} at ${historyCadence} cadence.`);
