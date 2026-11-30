@@ -102,6 +102,7 @@ export function OpenAccount() {
     if (!fields.lastName.trim()) e.lastName = "Last name is required.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fields.email.trim())) e.email = "Enter a valid email address.";
     if (fields.phone.replace(/\D/g, "").length < 10) e.phone = "Enter a 10-digit phone number.";
+    if (!fields.dob) e.dob = "Date of birth is required.";
     if (!fields.street.trim()) e.street = "Street address is required.";
     if (!fields.city.trim()) e.city = "City is required.";
     if (!/^\d{5}$/.test(fields.zip)) e.zip = "Enter a 5-digit ZIP code.";
@@ -251,7 +252,7 @@ export function OpenAccount() {
               }
               className="inline-flex h-11 items-center justify-center gap-2 rounded-sm bg-[#007db6] px-5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#00608c]"
             >
-              Preview {selected.name} Dashboard
+              Go to {selected.name} Dashboard
               <ArrowRight className="h-4 w-4" />
             </a>
             <a
@@ -465,7 +466,7 @@ export function OpenAccount() {
               onChange={setField("businessName")}
               error={errors.businessName}
               placeholder="e.g. Golden Coast Provisions LLC"
-              hint="No EIN or tax ID is required for this application."
+              hint="Enter your registered legal business name."
             />
           )}
 
@@ -514,9 +515,10 @@ export function OpenAccount() {
               type="date"
               value={fields.dob}
               onChange={setField("dob")}
+              error={errors.dob}
               placeholder=""
-              hint="Optional in this preview — any date is accepted."
-              autoComplete="off"
+              hint="You must be at least 18 years old to open an account."
+              autoComplete="bday"
             />
             <div>
               <label htmlFor="state" className="mb-1.5 block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
