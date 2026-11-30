@@ -49,6 +49,7 @@ import {
   type AuditEntry,
 } from "../data/adminData";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
+import { clearDatabaseState, syncKeyToDatabase } from "../lib/dbSync";
 
 type AccountTemplate = {
   key: string;
@@ -144,8 +145,9 @@ function writeSharedState<T>(key: string, value: T) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Demo state remains available for the current session even if storage is unavailable.
+    // State remains available for the current session even if storage is unavailable.
   }
+  syncKeyToDatabase(key, value);
 }
 
 function readDemoState<T>(key: string, fallback: T): T {
@@ -161,8 +163,9 @@ function writeDemoState<T>(key: string, value: T) {
   try {
     window.localStorage.setItem(`banc-admin:${key}`, JSON.stringify(value));
   } catch {
-    // Demo state remains available for the current session even if storage is unavailable.
+    // State remains available for the current session even if storage is unavailable.
   }
+  syncKeyToDatabase(`banc-admin:${key}`, value);
 }
 
 export function AdminConsole({ section }: { section: AdminSection }) {
@@ -712,6 +715,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     } catch {
       /* ignore */
     }
+    clearDatabaseState();
     setCustomers(ADMIN_CUSTOMERS);
     setApprovals(INITIAL_BUSINESS_APPROVALS);
     setExceptions(INITIAL_POSITIVE_PAY);
