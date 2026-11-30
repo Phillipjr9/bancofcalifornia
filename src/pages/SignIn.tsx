@@ -90,6 +90,50 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
       /* continue to customer sign-in */
     }
 
+    // Check created customer credentials in banc-admin:customers-v2
+    try {
+      const rawCustomers = window.localStorage.getItem("banc-admin:customers-v2");
+      if (rawCustomers) {
+        const list = JSON.parse(rawCustomers) as {
+          id?: string;
+          name?: string;
+          email?: string;
+          username?: string;
+          password?: string;
+          status?: string;
+        }[];
+        if (Array.isArray(list) && list.length > 0) {
+          const q = userId.trim().toLowerCase();
+          const matchedCustomer = list.find(
+            (c) =>
+              c.email?.toLowerCase() === q ||
+              c.username?.toLowerCase() === q ||
+              c.id?.toLowerCase() === q,
+          );
+          if (matchedCustomer) {
+            if (matchedCustomer.status === "Restricted") {
+              setLockError(
+                "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
+              );
+              return;
+            }
+            if (matchedCustomer.password && matchedCustomer.password !== password) {
+              setErrors({ password: "Incorrect password for this account." });
+              return;
+            }
+            window.localStorage.setItem(
+              "boc-active-customer",
+              JSON.stringify({ id: matchedCustomer.id, name: matchedCustomer.name, email: matchedCustomer.email }),
+            );
+            setSubmitted(true);
+            return;
+          }
+        }
+      }
+    } catch {
+      /* continue */
+    }
+
     if (isCustomerRestricted(userId)) {
       setLockError(
         "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",

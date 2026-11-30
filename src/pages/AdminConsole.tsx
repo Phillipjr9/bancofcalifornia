@@ -26,11 +26,9 @@ import {
 } from "../components/admin/AdminWidgets";
 import {
   formatCurrency,
-  INITIAL_ACCOUNTS,
   INITIAL_BUSINESS_APPROVALS,
   INITIAL_EMPLOYEE_CARDS,
   INITIAL_POSITIVE_PAY,
-  INITIAL_TRANSACTIONS,
   type AccountRecord,
   type EmployeeCard,
   type PendingBusinessApproval,
@@ -127,8 +125,8 @@ function initials(name: string) {
     .toUpperCase();
 }
 
-const SHARED_ACCOUNTS_KEY = "boc-demo-accounts-v1";
-const SHARED_TRANSACTIONS_KEY = "boc-demo-transactions-v1";
+const SHARED_ACCOUNTS_KEY = "boc-accounts-v2";
+const SHARED_TRANSACTIONS_KEY = "boc-transactions-v2";
 
 function readSharedState<T>(key: string, fallback: T): T {
   try {
@@ -187,14 +185,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [publishedRates, setPublishedRates] = useState(() => readDemoState("rates", { savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 }));
   const [features, setFeatures] = useState(() => readDemoState("features", { zelle: true, positivePay: true, autoSweep: true, dualControl: true }));
 
-  const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readSharedState(SHARED_ACCOUNTS_KEY, INITIAL_ACCOUNTS));
-  const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readSharedState(SHARED_TRANSACTIONS_KEY, INITIAL_TRANSACTIONS));
+  const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readSharedState(SHARED_ACCOUNTS_KEY, []));
+  const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readSharedState(SHARED_TRANSACTIONS_KEY, []));
   const [showCreateAccount, setShowCreateAccount] = useState(false);
-  const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: "2026-01-01", owner: "Marina Solano" });
+  const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: new Date().toISOString().slice(0, 10), owner: "" });
   const [adjustingAccount, setAdjustingAccount] = useState<AccountRecord | null>(null);
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustDirection, setAdjustDirection] = useState<"credit" | "debit">("credit");
   const [adjustMemo, setAdjustMemo] = useState("");
+  const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
   const [historyStart, setHistoryStart] = useState("2026-01-01");
   const [historyEnd, setHistoryEnd] = useState("2026-02-26");
@@ -206,6 +205,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [newCustomer, setNewCustomer] = useState({
     name: "",
     email: "",
+    username: "",
+    password: "",
     phone: "",
     city: "",
     segment: "Personal" as AdminCustomer["segment"],
@@ -362,6 +363,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter a customer name and email.");
       return;
     }
+    if (newCustomer.password.trim().length < 8) {
+      notify("Enter a login password of at least 8 characters.");
+      return;
+    }
     const openedDate = newCustomer.openedDate;
     const opened = new Date(`${openedDate}T12:00:00Z`);
     const now = new Date();
@@ -478,6 +483,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setNewCustomer({
       name: "",
       email: "",
+      username: "",
+      password: "",
       phone: "",
       city: "",
       segment: "Personal",
@@ -541,7 +548,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setAdminAccounts((prev) => [account, ...prev]);
     pushAudit("Account opened with backdate", `${account.name} (${account.mask}) opened ${newAccount.openedDate} for ${newAccount.owner} with ${formatCurrency(balance)}.`);
     setShowCreateAccount(false);
-    setNewAccount({ name: "", kind: "deposit", balance: "", openedDate: "2026-01-01", owner: "Marina Solano" });
+    setNewAccount({ name: "", kind: "deposit", balance: "", openedDate: new Date().toISOString().slice(0, 10), owner: "" });
     notify("Backdated account created.");
   };
 
@@ -695,6 +702,60 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setAdjustMemo("");
   };
 
+  const saveEditedTransaction = () => {
+    if (!isSuperAdmin || !editingTx) return;
+    if (!editingTx.merchant.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(editingTx.date) || !Number.isFinite(editingTx.amount)) {
+      notify("Enter a valid date, merchant, and amount.");
+      return;
+    }
+    const existing = adminTransactions.find((t) => t.id === editingTx.id);
+    const delta = existing ? editingTx.amount - existing.amount : 0;
+    setAdminTransactions((prev) => prev.map((t) => (t.id === editingTx.id ? editingTx : t)));
+    if (delta !== 0) {
+      setAdminAccounts((prev) =>
+        prev.map((a) =>
+          a.id === editingTx.accountId
+            ? {
+                ...a,
+                balance: Math.max(0, Math.round((a.balance + delta) * 100) / 100),
+                available: Math.max(0, Math.round((a.available + delta) * 100) / 100),
+              }
+            : a,
+        ),
+      );
+    }
+    pushAudit(
+      "Transaction edited",
+      `${editingTx.reference} · ${editingTx.merchant} (${editingTx.date}) updated to ${formatCurrency(editingTx.amount)}${delta !== 0 ? ` (account balance adjusted by ${delta >= 0 ? "+" : ""}${formatCurrency(delta)})` : ""}.`,
+      "warning",
+    );
+    notify(`Transaction ${editingTx.reference} updated and account balance synced.`);
+    setEditingTx(null);
+  };
+
+  const deleteTransaction = (tx: TransactionItem) => {
+    if (!isSuperAdmin) return;
+    setAdminTransactions((prev) => prev.filter((t) => t.id !== tx.id));
+    setAdminAccounts((prev) =>
+      prev.map((a) =>
+        a.id === tx.accountId
+          ? {
+              ...a,
+              balance: Math.max(0, Math.round((a.balance - tx.amount) * 100) / 100),
+              available: Math.max(0, Math.round((a.available - tx.amount) * 100) / 100),
+            }
+          : a,
+      ),
+    );
+    if (editingTx?.id === tx.id) setEditingTx(null);
+    pushAudit(
+      "Transaction deleted",
+      `${tx.reference} · ${tx.merchant} (${tx.date}, ${formatCurrency(tx.amount)}) removed by Super Admin and account balance adjusted.`,
+      "warning",
+    );
+    notify(`Transaction ${tx.reference} deleted and account balance synced.`);
+  };
+
   const saveCardLimit = (id: string) => {
     const limit = Number(editingCardLimit);
     if (!Number.isFinite(limit) || limit < 500) {
@@ -803,16 +864,16 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     }
     clearDatabaseState();
     setCustomers(ADMIN_CUSTOMERS);
-    setApprovals(INITIAL_BUSINESS_APPROVALS);
-    setExceptions(INITIAL_POSITIVE_PAY);
-    setCards(INITIAL_EMPLOYEE_CARDS);
+    setApprovals([]);
+    setExceptions([]);
+    setCards([]);
     setAudit(SEED_AUDIT);
     setStaff(ADMIN_STAFF);
     setRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
     setPublishedRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
     setFeatures({ zelle: true, positivePay: true, autoSweep: true, dualControl: true });
-    setAdminAccounts(INITIAL_ACCOUNTS);
-    setAdminTransactions(INITIAL_TRANSACTIONS);
+    setAdminAccounts([]);
+    setAdminTransactions([]);
     setSelectedCustomer(null);
     notify("Account and operations data reset to defaults.");
   };
@@ -894,6 +955,18 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   useEffect(() => writeDemoState("features", features), [features]);
   useEffect(() => writeSharedState(SHARED_ACCOUNTS_KEY, adminAccounts), [adminAccounts]);
   useEffect(() => writeSharedState(SHARED_TRANSACTIONS_KEY, adminTransactions), [adminTransactions]);
+
+  useEffect(() => {
+    const onHydrated = () => {
+      setCustomers(readDemoState("customers-v2", ADMIN_CUSTOMERS));
+      setStaff(readDemoState("staff-v2", ADMIN_STAFF));
+      setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
+      setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
+      setAudit(readDemoState("audit", SEED_AUDIT));
+    };
+    window.addEventListener("boc-db-hydrated", onHydrated);
+    return () => window.removeEventListener("boc-db-hydrated", onHydrated);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1375,7 +1448,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
                       <div>
                         <label htmlFor="new-customer-email" className="text-[12px] font-semibold text-[#3c4c58]">
-                          Email
+                          Email (used for sign-in)
                         </label>
                         <input
                           id="new-customer-email"
@@ -1383,7 +1456,35 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           value={newCustomer.email}
                           onChange={(e) => setNewCustomer({ ...newCustomer, email: e.target.value })}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
-                          placeholder="Enter customer email"
+                          placeholder="customer@email.com"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-username" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Login User ID
+                        </label>
+                        <input
+                          id="new-customer-username"
+                          type="text"
+                          value={newCustomer.username}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, username: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                          placeholder="e.g. j.rivera (optional, defaults to email)"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-password" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Login Password (min 8 chars)
+                        </label>
+                        <input
+                          id="new-customer-password"
+                          type="password"
+                          value={newCustomer.password}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, password: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
+                          placeholder="Set initial sign-in password"
                         />
                       </div>
 
@@ -2423,7 +2524,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                             <p className="font-bold">{a.name}</p>
                             <p className="text-[11px] text-[#7a8894]">{a.mask}</p>
                           </td>
-                          <td className="px-4 py-3.5">{a.entityName ?? a.subtitle ?? "Marina Solano"}</td>
+                          <td className="px-4 py-3.5">{a.entityName ?? a.subtitle ?? "—"}</td>
                           <td className="px-4 py-3.5">{a.openedDate ?? "Original account"}</td>
                           <td className="px-4 py-3.5 text-right font-bold tabular-nums">{formatCurrency(a.balance)}</td>
                           <td className="px-4 py-3.5">
@@ -2483,6 +2584,82 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       ))}
                     </select>
                   </div>
+
+                  {editingTx && isSuperAdmin && (
+                    <div className="mt-4 rounded-xl border border-[#007db6]/30 bg-[#f7fbfe] p-4">
+                      <h4 className="font-display text-[13.5px] font-bold text-[#12242f]">
+                        Edit transaction · {editingTx.reference}
+                      </h4>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <label className="text-[11px] font-semibold text-[#51606c]">
+                          Date
+                          <input
+                            type="date"
+                            value={editingTx.date}
+                            onChange={(e) => setEditingTx({ ...editingTx, date: e.target.value })}
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12.5px]"
+                          />
+                        </label>
+                        <label className="text-[11px] font-semibold text-[#51606c]">
+                          Merchant / Description
+                          <input
+                            type="text"
+                            value={editingTx.merchant}
+                            onChange={(e) => setEditingTx({ ...editingTx, merchant: e.target.value })}
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12.5px]"
+                          />
+                        </label>
+                        <label className="text-[11px] font-semibold text-[#51606c]">
+                          Amount (+ credit, - debit)
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editingTx.amount}
+                            onChange={(e) => setEditingTx({ ...editingTx, amount: Number(e.target.value) })}
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12.5px]"
+                          />
+                        </label>
+                        <label className="text-[11px] font-semibold text-[#51606c]">
+                          Category
+                          <input
+                            type="text"
+                            value={editingTx.category}
+                            onChange={(e) => setEditingTx({ ...editingTx, category: e.target.value })}
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12.5px]"
+                          />
+                        </label>
+                        <label className="text-[11px] font-semibold text-[#51606c]">
+                          Memo
+                          <input
+                            type="text"
+                            value={editingTx.memo ?? ""}
+                            onChange={(e) => setEditingTx({ ...editingTx, memo: e.target.value })}
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12.5px]"
+                          />
+                        </label>
+                        <label className="text-[11px] font-semibold text-[#51606c]">
+                          Status
+                          <select
+                            value={editingTx.status}
+                            onChange={(e) => setEditingTx({ ...editingTx, status: e.target.value as TransactionItem["status"] })}
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-1.5 text-[12.5px]"
+                          >
+                            <option value="Posted">Posted</option>
+                            <option value="Pending">Pending</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <button type="button" onClick={saveEditedTransaction} className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white hover:bg-[#00608c]">
+                          Save changes
+                        </button>
+                        <button type="button" onClick={() => setEditingTx(null)} className="rounded-full border border-[#cdd7de] bg-white px-4 py-1.5 text-[11px] font-bold text-[#51606c]">
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="mt-4 overflow-x-auto">
                     <table className="w-full text-left text-[12.5px]">
                       <thead>
@@ -2492,6 +2669,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           <th className="hidden px-4 py-2.5 md:table-cell">Account</th>
                           <th className="hidden px-4 py-2.5 sm:table-cell">Method</th>
                           <th className="px-4 py-2.5 text-right">Amount</th>
+                          {isSuperAdmin && <th className="px-4 py-2.5 text-right">Actions</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#f0f3f6]">
@@ -2514,12 +2692,32 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                                 {tx.amount >= 0 ? "+" : ""}
                                 {formatCurrency(tx.amount)}
                               </td>
+                              {isSuperAdmin && (
+                                <td className="whitespace-nowrap px-4 py-3 text-right">
+                                  <div className="flex justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingTx({ ...tx })}
+                                      className="rounded-full border border-[#cdd7de] px-2.5 py-1 text-[10.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteTransaction(tx)}
+                                      className="rounded-full bg-[#fdecec] px-2.5 py-1 text-[10.5px] font-bold text-[#b3261e] hover:bg-[#fbdcdc]"
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                </td>
+                              )}
                             </tr>
                           );
                         })}
                         {filteredTransactions.length === 0 && (
                           <tr>
-                            <td colSpan={5} className="px-4 py-8 text-center text-[#7a8894]">
+                            <td colSpan={isSuperAdmin ? 6 : 5} className="px-4 py-8 text-center text-[#7a8894]">
                               No ledger transactions match the current filter.
                             </td>
                           </tr>

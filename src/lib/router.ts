@@ -84,9 +84,10 @@ function parse(hash: string): RouteState {
 
   if (clean.startsWith("dashboard")) {
     const sub = clean.replace(/^dashboard\/?/, "");
-    const section = VALID_SECTIONS.includes(sub as DashboardSection)
-      ? (sub as DashboardSection)
-      : "overview";
+    const section =
+      VALID_SECTIONS.includes(sub as DashboardSection) || sub.startsWith("admin-")
+        ? (sub as DashboardSection)
+        : "overview";
     return { page: "dashboard", section };
   }
 

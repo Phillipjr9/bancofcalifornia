@@ -13,6 +13,8 @@ export type AdminCustomer = {
   balance: number;
   kyc: "Verified" | "Pending" | "Review";
   status: "Active" | "Restricted";
+  username?: string;
+  password?: string;
 };
 
 export const ADMIN_CUSTOMERS: AdminCustomer[] = [];
