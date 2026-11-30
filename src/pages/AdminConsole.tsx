@@ -1132,6 +1132,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
             <>
             {section === "overview" && (
               <OverviewSection
+                customerCount={customers.length}
+                totalDeposits={totalDeposits}
+                transactionCount={adminTransactions.length}
                 pendingCount={pendingCount}
                 approvals={approvals}
                 audit={audit}
@@ -2494,6 +2497,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 /* ============================ Overview section ============================ */
 
 function OverviewSection({
+  customerCount,
+  totalDeposits,
+  transactionCount,
   pendingCount,
   approvals,
   audit,
@@ -2501,6 +2507,9 @@ function OverviewSection({
   onGoApprovals,
   onGoAudit,
 }: {
+  customerCount: number;
+  totalDeposits: number;
+  transactionCount: number;
   pendingCount: number;
   approvals: PendingBusinessApproval[];
   audit: AuditEntry[];
@@ -2514,9 +2523,24 @@ function OverviewSection({
     <div className="space-y-6">
       {/* KPI cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total customers" value="12,486" sub="relationships bank-wide" delta="+2.4%" icon={<UsersIcon className="h-4.5 w-4.5" />} />
-        <StatCard label="Total deposits" value="$9.84B" sub="across all deposit products" delta="+1.1%" icon={<LandmarkIcon className="h-4.5 w-4.5" />} />
-        <StatCard label="Transactions today" value="8,412" sub="$6.2M processed volume" delta="+0.8%" icon={<TransferIcon className="h-4.5 w-4.5" />} />
+        <StatCard
+          label="Total customers"
+          value={customerCount.toLocaleString()}
+          sub={customerCount === 0 ? "no customers created yet" : "active customer profiles"}
+          icon={<UsersIcon className="h-4.5 w-4.5" />}
+        />
+        <StatCard
+          label="Total deposits"
+          value={formatCurrency(totalDeposits)}
+          sub="across all deposit products"
+          icon={<LandmarkIcon className="h-4.5 w-4.5" />}
+        />
+        <StatCard
+          label="Ledger transactions"
+          value={transactionCount.toLocaleString()}
+          sub="recorded on the core"
+          icon={<TransferIcon className="h-4.5 w-4.5" />}
+        />
         <StatCard
           label="Pending approvals"
           value={String(pendingCount)}
