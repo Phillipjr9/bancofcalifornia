@@ -336,6 +336,32 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     notify(`${c.name} is now ${next}.`);
   };
 
+  const deleteCustomer = (id: string) => {
+    if (!isSuperAdmin) {
+      notify("Only Super Admin can delete a customer profile.");
+      return;
+    }
+    const c = customers.find((x) => x.id === id);
+    if (!c) return;
+    const ownedAccountIds = new Set(
+      adminAccounts
+        .filter((a) => a.entityName?.toLowerCase() === c.name.toLowerCase())
+        .map((a) => a.id),
+    );
+    setCustomers((prev) => prev.filter((x) => x.id !== id));
+    if (ownedAccountIds.size > 0) {
+      setAdminAccounts((prev) => prev.filter((a) => !ownedAccountIds.has(a.id)));
+      setAdminTransactions((prev) => prev.filter((t) => !ownedAccountIds.has(t.accountId)));
+    }
+    if (selectedCustomer?.id === id) setSelectedCustomer(null);
+    pushAudit(
+      "Customer deleted",
+      `${c.name} (${c.id}) and ${ownedAccountIds.size} associated account(s) were permanently removed.`,
+      "warning",
+    );
+    notify(`${c.name} and all associated accounts/transactions deleted.`);
+  };
+
   const toggleCardFrozen = (id: string) => {
     const card = cards.find((c) => c.id === id);
     if (!card) return;
@@ -1520,6 +1546,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                               >
                                 {c.status === "Active" ? "Restrict" : "Restore"}
                               </button>
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => deleteCustomer(c.id)}
+                                  className="rounded-full border border-[#f5c2c0] bg-white px-3 py-1 text-[10.5px] font-bold text-[#b3261e] transition-colors hover:bg-[#fdecec]"
+                                >
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
