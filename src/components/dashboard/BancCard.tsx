@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 /**
  * Authentic Banc of California Card Visuals:
  * - `variant="debit"`: Vertical portrait Debit Mastercard matching the official
@@ -25,6 +27,8 @@ export function BancCard({
   productLabel?: string;
   className?: string;
 }) {
+  const [showBack, setShowBack] = useState(false);
+
   if (variant === "commercial") {
     return (
       <div
@@ -141,139 +145,209 @@ export function BancCard({
         background:
           "radial-gradient(110% 85% at 72% 46%, #134b8a 0%, #0d3769 48%, #0b2951 82%, #092244 100%)",
       }}
-      role="img"
-      aria-label={`Banc of California debit card ending ${last4} for ${holder}`}
+      role="button"
+      tabIndex={0}
+      aria-label={`Banc of California debit card ${showBack ? "back" : "front"} ending ${last4} for ${holder}`}
+      onClick={() => setShowBack((prev) => !prev)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setShowBack((prev) => !prev);
+        }
+      }}
     >
-      <span className="card-gleam-shine z-20" aria-hidden />
-      {/* Radial halftone dots concentrated around the right C-ring */}
-      <svg
-        viewBox="0 0 262 412"
-        className="pointer-events-none absolute inset-0 h-full w-full"
-        aria-hidden
-      >
-        {[78, 88, 98, 108, 118, 128, 138, 148, 158, 168].map((r, idx) => (
-          <circle
-            key={r}
-            cx="192"
-            cy="192"
-            r={r}
-            fill="none"
-            stroke="#2f7fd1"
-            strokeOpacity={Math.max(0.12, 0.55 - idx * 0.045)}
-            strokeWidth={idx < 4 ? "3.2" : "2.2"}
-            strokeDasharray="0.8 7.5"
-            strokeLinecap="round"
-          />
-        ))}
-      </svg>
-
-      {/* Top-left: REAL Banc of California Gold Rings SVG + stacked BANC OF / CALIFORNIA */}
-      <div className="relative z-10 flex items-center gap-3 px-6 pt-7">
-        <img
-          src="/real/BOC-Gold-Rings.svg"
-          alt=""
-          className="h-9 w-9 shrink-0 object-contain drop-shadow-xs"
-        />
-        <div className="font-display text-[13px] font-extrabold uppercase leading-[1.12] tracking-[0.04em] text-white">
-          BANC OF
-          <br />
-          CALIFORNIA
-        </div>
-      </div>
-
-      {/* Right-center: Multicolor segmented C-ring + "Experience the Difference" */}
       <div
-        className="pointer-events-none absolute right-[-22px] top-[108px] flex h-[172px] w-[172px] items-center justify-center"
-        aria-hidden
+        className="relative h-full w-full transition-transform duration-700"
+        style={{
+          transformStyle: "preserve-3d",
+          transform: showBack ? "rotateY(180deg)" : "rotateY(0deg)",
+        }}
       >
-        <svg viewBox="0 0 200 200" className="absolute inset-0 h-full w-full">
-          {[
-            { color: "#061b3a", from: 8, to: 52 },
-            { color: "#1c82c8", from: -42, to: 6 },
-            { color: "#72caf0", from: -90, to: -44 },
-            { color: "#7bbb42", from: -140, to: -92 },
-            { color: "#de7526", from: -176, to: -142 },
-            { color: "#f1a81b", from: 138, to: 183 },
-          ].map((seg, i) => {
-            const r = 78;
-            const rad = (deg: number) => ((deg - 90) * Math.PI) / 180;
-            const x1 = 100 + r * Math.cos(rad(seg.from));
-            const y1 = 100 + r * Math.sin(rad(seg.from));
-            const x2 = 100 + r * Math.cos(rad(seg.to));
-            const y2 = 100 + r * Math.sin(rad(seg.to));
-            return (
-              <path
-                key={i}
-                d={`M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`}
-                fill="none"
-                stroke={seg.color}
-                strokeWidth="7"
-              />
-            );
-          })}
-        </svg>
-
-        <div className="relative -translate-x-2 text-center">
-          <span className="block font-sans text-[11px] font-medium tracking-[0.01em] text-[#35b6ed]">
-            Experience the
-          </span>
-          <span
-            className="mt-0.5 block text-[26px] leading-none text-white"
-            style={{ fontFamily: "'Yellowtail', 'Brush Script MT', cursive" }}
-          >
-            Difference
-          </span>
-        </div>
-      </div>
-
-      {/* Contactless Waves + Vertical Metallic EMV Chip */}
-      <div className="absolute bottom-[60px] left-[88px] z-10 flex flex-col items-center">
-        {/* Contactless icon */}
-        <svg
-          viewBox="0 0 28 24"
-          className="mb-2.5 h-6 w-7 text-white"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          aria-hidden
-        >
-          <path d="M6 15.5c1.8-2.1 1.8-4.9 0-7" />
-          <path d="M10.5 17.8c2.9-3.4 2.9-8.2 0-11.6" />
-          <path d="M15 20.2c4-4.8 4-11.6 0-16.4" />
-          <path d="M19.5 22.5c5.2-6.2 5.2-14.8 0-21" />
-        </svg>
-
-        {/* Vertical EMV Chip */}
         <div
-          className="relative h-[48px] w-[38px] overflow-hidden rounded-[6px] border border-[#9d8b61] shadow-inner"
-          style={{
-            background:
-              "linear-gradient(145deg, #efe4c6 0%, #d4c08d 48%, #b59b5e 100%)",
-          }}
-          aria-hidden
+          className="absolute inset-0"
+          style={{ backfaceVisibility: "hidden", WebkitBackfaceVisibility: "hidden" }}
         >
-          <div className="absolute inset-y-0 left-1/3 w-px bg-[#7a683b]/65" />
-          <div className="absolute inset-y-0 right-1/3 w-px bg-[#7a683b]/65" />
-          <div className="absolute inset-x-0 top-1/4 h-px bg-[#7a683b]/65" />
-          <div className="absolute inset-x-0 top-2/4 h-px bg-[#7a683b]/65" />
-          <div className="absolute inset-x-0 top-3/4 h-px bg-[#7a683b]/65" />
-          <div className="absolute inset-x-[24%] inset-y-[22%] rounded-[3px] border border-[#7a683b]/70 bg-[#dfd0a6]" />
-        </div>
-      </div>
+          <span className="card-gleam-shine z-20" aria-hidden />
+          {/* Radial halftone dots concentrated around the right C-ring */}
+          <svg
+            viewBox="0 0 262 412"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden
+          >
+            {[78, 88, 98, 108, 118, 128, 138, 148, 158, 168].map((r, idx) => (
+              <circle
+                key={r}
+                cx="192"
+                cy="192"
+                r={r}
+                fill="none"
+                stroke="#2f7fd1"
+                strokeOpacity={Math.max(0.12, 0.55 - idx * 0.045)}
+                strokeWidth={idx < 4 ? "3.2" : "2.2"}
+                strokeDasharray="0.8 7.5"
+                strokeLinecap="round"
+              />
+            ))}
+          </svg>
 
-      {/* Bottom row: "debit" bottom-left + Mastercard circles bottom-right */}
-      <div className="absolute inset-x-5 bottom-4 z-10 flex items-end justify-between">
-        <div>
-          <span className="font-display text-[17px] font-extrabold lowercase tracking-tight text-white">
-            {productLabel ?? "debit"}
-          </span>
+          {/* Top-left: REAL Banc of California Gold Rings SVG + stacked BANC OF / CALIFORNIA */}
+          <div className="relative z-10 flex items-center gap-3 px-6 pt-7">
+            <img
+              src="/real/BOC-Gold-Rings.svg"
+              alt=""
+              className="h-9 w-9 shrink-0 object-contain drop-shadow-xs"
+            />
+            <div className="font-display text-[13px] font-extrabold uppercase leading-[1.12] tracking-[0.04em] text-white">
+              BANC OF
+              <br />
+              CALIFORNIA
+            </div>
+          </div>
+
+          {/* Right-center: Multicolor segmented C-ring + "Experience the Difference" */}
+          <div
+            className="pointer-events-none absolute right-[-22px] top-[108px] flex h-[172px] w-[172px] items-center justify-center"
+            aria-hidden
+          >
+            <svg viewBox="0 0 200 200" className="absolute inset-0 h-full w-full">
+              {[
+                { color: "#061b3a", from: 8, to: 52 },
+                { color: "#1c82c8", from: -42, to: 6 },
+                { color: "#72caf0", from: -90, to: -44 },
+                { color: "#7bbb42", from: -140, to: -92 },
+                { color: "#de7526", from: -176, to: -142 },
+                { color: "#f1a81b", from: 138, to: 183 },
+              ].map((seg, i) => {
+                const r = 78;
+                const rad = (deg: number) => ((deg - 90) * Math.PI) / 180;
+                const x1 = 100 + r * Math.cos(rad(seg.from));
+                const y1 = 100 + r * Math.sin(rad(seg.from));
+                const x2 = 100 + r * Math.cos(rad(seg.to));
+                const y2 = 100 + r * Math.sin(rad(seg.to));
+                return (
+                  <path
+                    key={i}
+                    d={`M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`}
+                    fill="none"
+                    stroke={seg.color}
+                    strokeWidth="7"
+                  />
+                );
+              })}
+            </svg>
+
+            <div className="relative -translate-x-2 text-center">
+              <span className="block font-sans text-[11px] font-medium tracking-[0.01em] text-[#35b6ed]">
+                Experience the
+              </span>
+              <span
+                className="mt-0.5 block text-[26px] leading-none text-white"
+                style={{ fontFamily: "'Yellowtail', 'Brush Script MT', cursive" }}
+              >
+                Difference
+              </span>
+            </div>
+          </div>
+
+          {/* Contactless Waves + Vertical Metallic EMV Chip */}
+          <div className="absolute bottom-[60px] left-[88px] z-10 flex flex-col items-center">
+            {/* Contactless icon */}
+            <svg
+              viewBox="0 0 28 24"
+              className="mb-2.5 h-6 w-7 text-white"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              aria-hidden
+            >
+              <path d="M6 15.5c1.8-2.1 1.8-4.9 0-7" />
+              <path d="M10.5 17.8c2.9-3.4 2.9-8.2 0-11.6" />
+              <path d="M15 20.2c4-4.8 4-11.6 0-16.4" />
+              <path d="M19.5 22.5c5.2-6.2 5.2-14.8 0-21" />
+            </svg>
+
+            {/* Vertical EMV Chip */}
+            <div
+              className="relative h-[48px] w-[38px] overflow-hidden rounded-[6px] border border-[#9d8b61] shadow-inner"
+              style={{
+                background:
+                  "linear-gradient(145deg, #efe4c6 0%, #d4c08d 48%, #b59b5e 100%)",
+              }}
+              aria-hidden
+            >
+              <div className="absolute inset-y-0 left-1/3 w-px bg-[#7a683b]/65" />
+              <div className="absolute inset-y-0 right-1/3 w-px bg-[#7a683b]/65" />
+              <div className="absolute inset-x-0 top-1/4 h-px bg-[#7a683b]/65" />
+              <div className="absolute inset-x-0 top-2/4 h-px bg-[#7a683b]/65" />
+              <div className="absolute inset-x-0 top-3/4 h-px bg-[#7a683b]/65" />
+              <div className="absolute inset-x-[24%] inset-y-[22%] rounded-[3px] border border-[#7a683b]/70 bg-[#dfd0a6]" />
+            </div>
+          </div>
+
+          {/* Bottom row: "debit" bottom-left + Mastercard circles bottom-right */}
+          <div className="absolute inset-x-5 bottom-4 z-10 flex items-end justify-between">
+            <div>
+              <span className="font-display text-[17px] font-extrabold lowercase tracking-tight text-white">
+                {productLabel ?? "debit"}
+              </span>
+            </div>
+
+            {/* Mastercard overlapping red & orange-gold circles */}
+            <div className="flex items-center" aria-hidden>
+              <span className="h-11 w-11 rounded-full bg-[#eb001b]" />
+              <span className="-ml-4 h-11 w-11 rounded-full bg-[#f79e1b]/95" />
+            </div>
+          </div>
         </div>
 
-        {/* Mastercard overlapping red & orange-gold circles */}
-        <div className="flex items-center" aria-hidden>
-          <span className="h-11 w-11 rounded-full bg-[#eb001b]" />
-          <span className="-ml-4 h-11 w-11 rounded-full bg-[#f79e1b]/95" />
+        <div
+          className="absolute inset-0"
+          style={{
+            backfaceVisibility: "hidden",
+            WebkitBackfaceVisibility: "hidden",
+            transform: "rotateY(180deg)",
+            background: "linear-gradient(180deg, #0a2142 0%, #081936 52%, #07162f 100%)",
+          }}
+        >
+          <div className="mt-6 h-11 w-full bg-[#070d18] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" />
+
+          <div className="px-4 pt-4">
+            <div className="rounded-[4px] bg-[#d7dbe0] p-1.5">
+              <div className="flex h-8 items-center justify-between bg-white px-2">
+                <span className="font-display text-[10px] font-bold tracking-[0.06em] text-[#21364f]">
+                  {holder.toUpperCase()}
+                </span>
+                <span className="rounded-[2px] bg-[#eef2f6] px-2 py-0.5 font-mono text-[10px] font-bold text-[#0d1f33]">
+                  {String(Number(last4) % 1000).padStart(3, "0")}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-[8px] border border-white/10 bg-white/5 px-3 py-3">
+              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-white/60">
+                Card details
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-3 text-white">
+                <div>
+                  <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-white/55">Ending</p>
+                  <p className="mt-0.5 font-mono text-[12px] font-bold">•••• {last4}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-white/55">Expires</p>
+                  <p className="mt-0.5 font-mono text-[12px] font-bold">{expiry}</p>
+                </div>
+              </div>
+            </div>
+
+            <p className="mt-3 text-[8.5px] leading-relaxed text-white/50">
+              This card is property of Banc of California, N.A. If found, please call 877-770-BANC.
+            </p>
+
+            <p className="mt-1 text-[8px] tracking-[0.06em] text-white/45">
+              Member FDIC · Unauthorized use prohibited.
+            </p>
+          </div>
         </div>
       </div>
 

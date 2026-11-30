@@ -81,7 +81,10 @@ export function TransferModal({
           : "500",
   );
   const [recipient, setRecipient] = useState("");
+  const [bankName, setBankName] = useState("");
   const [routing, setRouting] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [confirmAccountNumber, setConfirmAccountNumber] = useState("");
   const [checkNum, setCheckNum] = useState("");
   const [memo, setMemo] = useState("");
   const [error, setError] = useState("");
@@ -152,16 +155,35 @@ export function TransferModal({
         setError("Enter a beneficiary business or recipient name.");
         return;
       }
+      if (!bankName.trim()) {
+        setError("Enter the receiving bank name.");
+        return;
+      }
+      if (routing.length !== 9) {
+        setError("Enter a valid 9-digit ABA routing number.");
+        return;
+      }
+      if (accountNumber.length < 6) {
+        setError("Enter a valid beneficiary account number.");
+        return;
+      }
+      if (accountNumber !== confirmAccountNumber) {
+        setError("Beneficiary account number and confirmation do not match.");
+        return;
+      }
       const src = accounts.find((a) => a.id === modal.accountId);
       if (src && parsedAmount > src.available) {
         setError(`Exceeds available operating balance (${formatCurrency(src.available)}).`);
         return;
       }
+      const last4 = accountNumber.slice(-4);
       setPendingPayload({
         fromId: modal.accountId,
         toId: "external",
         amount: parsedAmount,
-        memo: memo.trim() || `ABA ${routing} · Dual-Control Wire`,
+        memo:
+          memo.trim() ||
+          `Bank ${bankName.trim()} · ABA ${routing} · Acct ••••${last4} · Dual-Control Wire`,
         merchantLabel: `Outbound Wire — ${recipient.trim()}`,
         method: "Wire",
       });
@@ -399,6 +421,22 @@ export function TransferModal({
                   <dd className="max-w-[60%] text-right font-semibold text-[#011a29]">{pendingPayload.memo}</dd>
                 </div>
               )}
+              {modal.kind === "wire" && (
+                <>
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#7a8894]">Receiving Bank</dt>
+                    <dd className="max-w-[60%] text-right font-semibold text-[#011a29]">{bankName}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#7a8894]">ABA Routing</dt>
+                    <dd className="font-mono font-semibold text-[#011a29]">{routing}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4 py-3">
+                    <dt className="text-[#7a8894]">Beneficiary Acct</dt>
+                    <dd className="font-mono font-semibold text-[#011a29]">••••{accountNumber.slice(-4)}</dd>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between gap-4 py-3">
                 <dt className="text-[#7a8894]">When</dt>
                 <dd className="text-right font-semibold text-[#011a29]">{processingNote}</dd>
@@ -521,15 +559,50 @@ export function TransferModal({
             )}
 
             {modal.kind === "wire" && (
-              <div>
-                <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
-                  Receiving Bank ABA Routing
-                </label>
-                <input
-                  value={routing}
-                  onChange={(e) => setRouting(e.target.value.replace(/\D/g, "").slice(0, 9))}
-                  className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 font-mono text-sm text-[#011a29] outline-none focus:border-[#007db6]"
-                />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    Receiving Bank Name
+                  </label>
+                  <input
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="Example: JPMorgan Chase Bank"
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    Receiving Bank ABA Routing
+                  </label>
+                  <input
+                    value={routing}
+                    onChange={(e) => setRouting(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 font-mono text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    Beneficiary Account Number
+                  </label>
+                  <input
+                    value={accountNumber}
+                    onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 17))}
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 font-mono text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                    Confirm Account Number
+                  </label>
+                  <input
+                    value={confirmAccountNumber}
+                    onChange={(e) =>
+                      setConfirmAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 17))
+                    }
+                    className="h-11 w-full rounded-sm border border-[#c9d4dc] px-3 font-mono text-sm text-[#011a29] outline-none focus:border-[#007db6]"
+                  />
+                </div>
               </div>
             )}
 

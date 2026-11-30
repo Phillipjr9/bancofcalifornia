@@ -6,14 +6,13 @@ import {
   formatCurrency,
   INITIAL_BUSINESS_APPROVALS,
   INITIAL_POSITIVE_PAY,
-  RELATIONSHIP_BANKERS,
   TEAM_SIGNERS,
   type AccountRecord,
   type PendingBusinessApproval,
   type PositivePayException,
   type TransactionItem,
 } from "../../data/dashboardData";
-import { CheckCircleIcon, MailIcon, PhoneIcon, ShieldIcon } from "../icons";
+import { CheckCircleIcon, ShieldIcon } from "../icons";
 import {
   AlertTriangleIcon,
   LandmarkIcon,
@@ -43,7 +42,6 @@ export function BusinessCheckingView({
 }) {
   const [exceptions, setExceptions] = useState<PositivePayException[]>(INITIAL_POSITIVE_PAY);
   const [approvals, setApprovals] = useState<PendingBusinessApproval[]>(INITIAL_BUSINESS_APPROVALS);
-  const [contactSent, setContactSent] = useState(false);
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [wireReleaseModal, setWireReleaseModal] = useState<{ item: PendingBusinessApproval; stage: "processing" | "done" } | null>(null);
 
@@ -59,7 +57,6 @@ export function BusinessCheckingView({
     ? pendingLedgerOutbound
     : pendingApprovalOutbound;
   const pendingWireCount = approvals.filter((a) => a.status === "pending" && a.type === "Wire").length;
-  const banker = RELATIONSHIP_BANKERS.business;
 
   const decideException = (id: string, decision: "approved" | "returned") => {
     setExceptions((prev) => prev.map((ex) => (ex.id === id ? { ...ex, decision } : ex)));
@@ -396,47 +393,8 @@ export function BusinessCheckingView({
           />
         </div>
 
-        {/* Right Column: Relationship Banker + Signers + ERP Sync + Fee Tracker + Statements */}
+        {/* Right Column: Signers + ERP Sync + Fee Tracker + Statements */}
         <div className="space-y-6">
-          {/* Dedicated Relationship Banker Card */}
-          <div className="overflow-hidden rounded-sm border border-[#dce3e8] bg-white shadow-xs">
-            <div className="bg-[#516f82] px-5 py-4 text-white">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#cde8f5]">
-                Dedicated Relationship Banker
-              </p>
-              <div className="mt-3 flex items-center gap-3.5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-[#30bced] bg-[#001b2c] font-display text-sm font-black text-white">
-                  {banker.initials}
-                </span>
-                <div>
-                  <h3 className="font-display text-base font-extrabold leading-tight">{banker.name}</h3>
-                  <p className="text-[11px] text-white/80">{banker.title}</p>
-                </div>
-              </div>
-            </div>
-            <div className="space-y-2.5 p-5 text-xs">
-              <p className="text-[11px] font-semibold text-[#5b6770]">{banker.office}</p>
-              <div className="flex items-center gap-2 font-bold text-[#011a29]">
-                <PhoneIcon className="h-3.5 w-3.5 text-[#007db6]" />
-                <span>{banker.phone}</span>
-              </div>
-              <div className="flex items-center gap-2 text-[#5b6770]">
-                <MailIcon className="h-3.5 w-3.5 text-[#007db6]" />
-                <span className="truncate">{banker.email}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setContactSent(true);
-                  setTimeout(() => setContactSent(false), 2600);
-                }}
-                className="mt-2 w-full rounded-sm bg-[#001b2c] py-2.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#007db6]"
-              >
-                {contactSent ? "Callback Request Sent" : "Request Same-Day Callback"}
-              </button>
-            </div>
-          </div>
-
           {/* Monthly Transaction Allowance & Analysis */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">

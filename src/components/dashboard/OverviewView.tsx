@@ -335,21 +335,21 @@ export function OverviewView({
 
         {/* Right rail */}
         <div className={`space-y-5 ${railOpen ? "" : "hidden"}`}>
-          {/* Banker message */}
+          {/* Secure support inbox */}
           <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-[15px] font-bold text-[#12242f]">Messages</h2>
+              <h2 className="font-display text-[15px] font-bold text-[#12242f]">Secure Messages</h2>
               <span className="rounded-full bg-[#007db6] px-2 py-0.5 text-[10px] font-bold text-white">1 new</span>
             </div>
             <div className="mt-3 flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b3450] font-display text-[12px] font-bold text-white">
-                EM
+                ST
               </span>
               <div className="min-w-0">
-                <p className="text-[12.5px] font-bold text-[#12242f]">Elena Morales</p>
-                <p className="text-[10.5px] text-[#7a8894]">VP, Commercial Relationship Manager · Feb 25</p>
+                <p className="text-[12.5px] font-bold text-[#12242f]">Support Team</p>
+                <p className="text-[10.5px] text-[#7a8894]">Secure servicing updates · Feb 25</p>
                 <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-relaxed text-[#51606c]">
-                  Done — sweep is active and Rachel's draft limit request is with our treasury team. I also flagged two Positive Pay exceptions…
+                  Sweep is active and your treasury requests are processing. Two Positive Pay items are ready for review in Business Checking.
                 </p>
               </div>
             </div>

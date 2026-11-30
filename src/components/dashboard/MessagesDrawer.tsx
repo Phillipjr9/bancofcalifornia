@@ -4,7 +4,7 @@ import { SendIcon } from "./DashboardIcons";
 
 type Message = {
   id: string;
-  from: "banker" | "you";
+  from: "team" | "you";
   author: string;
   time: string;
   body: string;
@@ -49,14 +49,14 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
     setDraft("");
     setSentFlash(true);
     setTimeout(() => setSentFlash(false), 2400);
-    // Simulated banker acknowledgement keeps the thread alive in the demo.
+    // Simulated support acknowledgement keeps the thread active.
     setTimeout(() => {
       setMessages((prev) => [
         ...prev,
         {
           id: `m-auto-${Date.now()}`,
-          from: "banker",
-          author: "Elena Morales · Relationship Manager",
+          from: "team",
+          author: "Banc Support Team",
           time: "Just now",
           body: "Thank you — your message has been received by the commercial banking team.",
         },
@@ -74,11 +74,11 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
         <header className="flex items-center justify-between border-b border-[#eef1f4] px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0b3450] font-display text-[13px] font-bold text-white">
-              EM
+              ST
             </span>
             <div>
               <h2 className="font-display text-[15px] font-bold text-[#12242f]">Messages</h2>
-              <p className="text-[11px] text-[#7a8894]">Elena Morales · Santa Ana commercial team</p>
+              <p className="text-[11px] text-[#7a8894]">Banc Support Team · Secure servicing inbox</p>
             </div>
           </div>
           <button

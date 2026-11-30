@@ -1,11 +1,9 @@
-import { useState } from "react";
 import {
   formatCurrency,
-  RELATIONSHIP_BANKERS,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
-import { BuildingIcon, CheckCircleIcon, MailIcon, PhoneIcon } from "../icons";
+import { BuildingIcon, CheckCircleIcon } from "../icons";
 import { TransferIcon } from "./DashboardIcons";
 import { AccountHeaderBanner, StatementsCard, TransactionLedger } from "./DashboardShared";
 import type { ActionModalKind } from "./TransferModal";
@@ -19,15 +17,12 @@ export function CommercialLoanView({
   transactions: TransactionItem[];
   onOpenModal: (m: ActionModalKind) => void;
 }) {
-  const [inquirySent, setInquirySent] = useState(false);
-
   const original = account.originalPrincipal ?? 950000;
   const remaining = account.balance;
   const repaid = Math.max(0, original - remaining);
   const repaidPct = Math.min(100, (repaid / original) * 100);
   const appraisedValue = 1450000;
   const ltv = (remaining / appraisedValue) * 100;
-  const banker = RELATIONSHIP_BANKERS.cre;
 
   return (
     <div className="space-y-6">
@@ -146,7 +141,7 @@ export function CommercialLoanView({
           />
         </div>
 
-        {/* Right: Compliance Checklist + CRE Banker + Statements */}
+        {/* Right: Compliance Checklist + Statements */}
         <div className="space-y-6">
           <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
@@ -171,45 +166,6 @@ export function CommercialLoanView({
                 </div>
               ))}
             </dl>
-          </div>
-
-          {/* Dedicated CRE Banker */}
-          <div className="overflow-hidden rounded-sm border border-[#dce3e8] bg-white shadow-xs">
-            <div className="bg-[#516f82] px-5 py-4 text-white">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#cde8f5]">
-                Commercial Real Estate Team
-              </p>
-              <div className="mt-3 flex items-center gap-3.5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-[#30bced] bg-[#001b2c] font-display text-sm font-black text-white">
-                  {banker.initials}
-                </span>
-                <div>
-                  <h3 className="font-display text-base font-extrabold leading-tight">{banker.name}</h3>
-                  <p className="text-[11px] text-white/80">{banker.title}</p>
-                </div>
-              </div>
-            </div>
-            <div className="space-y-2.5 p-5 text-xs">
-              <p className="text-[11px] font-semibold text-[#5b6770]">{banker.office}</p>
-              <div className="flex items-center gap-2 font-bold text-[#011a29]">
-                <PhoneIcon className="h-3.5 w-3.5 text-[#007db6]" />
-                <span>{banker.phone}</span>
-              </div>
-              <div className="flex items-center gap-2 text-[#5b6770]">
-                <MailIcon className="h-3.5 w-3.5 text-[#007db6]" />
-                <span className="truncate">{banker.email}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setInquirySent(true);
-                  setTimeout(() => setInquirySent(false), 2600);
-                }}
-                className="mt-2 w-full rounded-sm bg-[#001b2c] py-2.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#007db6]"
-              >
-                {inquirySent ? "Payoff Quote Requested" : "Request Official Payoff Quote"}
-              </button>
-            </div>
           </div>
 
           <StatementsCard accountName={`${account.name} ${account.mask}`} />

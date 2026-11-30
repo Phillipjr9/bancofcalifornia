@@ -207,7 +207,7 @@ export function OpenAccount() {
             }
             body="A dedicated banker, a clear fee schedule, and digital tools that stay out of the way. That is the plan."
             bullets={[
-              "Named relationship banker for every account",
+              "Dedicated support team for every account",
               "No overdraft fees on Essential Checking",
               "55,000+ fee-free ATMs nationwide",
               "Support that answers in under two minutes",

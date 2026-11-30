@@ -1,11 +1,9 @@
-import { useState } from "react";
 import {
   formatCurrency,
-  RELATIONSHIP_BANKERS,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
-import { CheckCircleIcon, MailIcon, PhoneIcon } from "../icons";
+import { CheckCircleIcon } from "../icons";
 import { LandmarkIcon, TransferIcon } from "./DashboardIcons";
 import { AccountHeaderBanner, StatementsCard, TransactionLedger } from "./DashboardShared";
 import type { ActionModalKind } from "./TransferModal";
@@ -19,15 +17,12 @@ export function BusinessCreditView({
   transactions: TransactionItem[];
   onOpenModal: (m: ActionModalKind) => void;
 }) {
-  const [contactSent, setContactSent] = useState(false);
-
   const limit = account.creditLimit ?? 250000;
   const drawn = account.balance;
   const available = account.available;
   const utilization = Math.min(100, (drawn / limit) * 100);
   const apr = account.apr ?? 7.25;
   const monthlyInterest = (drawn * (apr / 100)) / 12;
-  const officer = RELATIONSHIP_BANKERS.credit;
 
   return (
     <div className="space-y-6">
@@ -130,7 +125,7 @@ export function BusinessCreditView({
           />
         </div>
 
-        {/* Right: Covenant Status + Loan Officer + Statements */}
+        {/* Right: Covenant Status + Statements */}
         <div className="space-y-6">
           {/* Loan Terms & Covenants */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
@@ -166,45 +161,6 @@ export function BusinessCreditView({
                 </dd>
               </div>
             </dl>
-          </div>
-
-          {/* Commercial Loan Officer Card */}
-          <div className="overflow-hidden rounded-sm border border-[#dce3e8] bg-white shadow-xs">
-            <div className="bg-[#001b2c] px-5 py-4 text-white">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#7ed3f2]">
-                Commercial Credit Officer
-              </p>
-              <div className="mt-3 flex items-center gap-3.5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-[#fcb900] bg-[#007db6] font-display text-sm font-black text-white">
-                  {officer.initials}
-                </span>
-                <div>
-                  <h3 className="font-display text-base font-extrabold leading-tight">{officer.name}</h3>
-                  <p className="text-[11px] text-white/75">{officer.title}</p>
-                </div>
-              </div>
-            </div>
-            <div className="space-y-2.5 p-5 text-xs">
-              <p className="text-[11px] font-semibold text-[#5b6770]">{officer.office}</p>
-              <div className="flex items-center gap-2 font-bold text-[#011a29]">
-                <PhoneIcon className="h-3.5 w-3.5 text-[#007db6]" />
-                <span>{officer.phone}</span>
-              </div>
-              <div className="flex items-center gap-2 text-[#5b6770]">
-                <MailIcon className="h-3.5 w-3.5 text-[#007db6]" />
-                <span className="truncate">{officer.email}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setContactSent(true);
-                  setTimeout(() => setContactSent(false), 2600);
-                }}
-                className="mt-2 w-full rounded-sm bg-[#007db6] py-2.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#00608c]"
-              >
-                {contactSent ? "Line Increase Inquiry Sent" : "Request Credit Limit Review"}
-              </button>
-            </div>
           </div>
 
           <StatementsCard accountName={`${account.name} ${account.mask}`} />

@@ -290,7 +290,6 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
-  const [mobilePreview, setMobilePreview] = useState(false);
   const [search, setSearch] = useState("");
   const [searchFocus, setSearchFocus] = useState(false);
   const searchBlurTimer = useRef<number | null>(null);
@@ -573,7 +572,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                 <a href="tel:+18777702262" className="font-bold text-[#007db6] hover:underline">
                   877-770-BANC (2262)
                 </a>{" "}
-                (24/7) or contact your Relationship Manager.
+                (24/7) for immediate account recovery support.
               </p>
             </div>
             <div className="mt-6 flex flex-wrap gap-3">
@@ -749,19 +748,6 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           <div className="ml-auto flex items-center gap-2 md:ml-0">
             <button
               type="button"
-              onClick={() => setMobilePreview(!mobilePreview)}
-              className={`hidden items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11.5px] font-bold transition-all lg:inline-flex ${
-                mobilePreview
-                  ? "border-[#092238] bg-[#092238] text-white shadow-xs"
-                  : "border-[#cfd8de] bg-[#f4f6f8] text-[#0d1f33] hover:border-[#007db6] hover:text-[#007db6]"
-              }`}
-            >
-              <CardIcon className="h-3.5 w-3.5" />
-              <span>{mobilePreview ? "Exit Mobile App View" : "Mobile App View"}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setMessagesOpen(true)}
               aria-label="Messages, 1 unread"
               className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
@@ -882,61 +868,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
         )}
 
         <main className="min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-8 lg:pt-6">
-          {mobilePreview ? (
-            <div className="mx-auto flex flex-col items-center py-2">
-              <div className="mb-4 flex items-center gap-3">
-                <span className="rounded-full bg-[#092238] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
-                  Interactive Mobile App
-                </span>
-                <span className="text-xs font-medium text-[#5b6770]">
-                  Your Account · Corporate Card 6954 & All 9 Accounts
-                </span>
-              </div>
-
-              {/* Realistic iPhone Mockup Frame matching the screenshot */}
-              <div className="relative w-[392px] overflow-hidden rounded-[48px] border-[11px] border-[#141a24] bg-white shadow-[0_32px_80px_-20px_rgba(9,34,56,0.45)] ring-2 ring-[#323b4a]">
-                {/* iOS Status Bar + Notch */}
-                <div className="relative flex h-11 items-center justify-between bg-white px-7 pt-1 text-[13px] font-bold text-[#0d1f33]">
-                  <span>09:47</span>
-                  <div
-                    className="absolute left-1/2 top-0 h-6 w-36 -translate-x-1/2 rounded-b-2xl bg-[#141a24]"
-                    aria-hidden
-                  />
-                  <div className="flex items-center gap-1.5 text-[#0d1f33]">
-                    {/* Signal bars */}
-                    <svg viewBox="0 0 18 12" className="h-3 w-4 fill-current" aria-hidden>
-                      <rect x="1" y="8" width="2.5" height="3.5" rx="0.6" />
-                      <rect x="5" y="6" width="2.5" height="5.5" rx="0.6" />
-                      <rect x="9" y="3.5" width="2.5" height="8" rx="0.6" />
-                      <rect x="13" y="1" width="2.5" height="10.5" rx="0.6" />
-                    </svg>
-                    {/* Wi-Fi */}
-                    <svg viewBox="0 0 16 12" className="h-3 w-3.5 fill-current" aria-hidden>
-                      <path d="M8 9.2a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Zm-3.1-1.9a4.7 4.7 0 0 1 6.2 0l1.1-1.2a6.4 6.4 0 0 0-8.4 0l1.1 1.2Zm-2.5-2.6a8.3 8.3 0 0 1 11.2 0l1.1-1.2a10 10 0 0 0-13.4 0l1.1 1.2Z" />
-                    </svg>
-                    {/* Battery */}
-                    <span className="inline-flex h-3 w-6 items-center rounded-[3px] border border-[#0d1f33] p-0.5">
-                      <span className="h-full w-4 rounded-[1px] bg-[#0d1f33]" />
-                    </span>
-                  </div>
-                </div>
-
-                <div className="max-h-[760px] overflow-y-auto">
-                  <MobileApp
-                    section={section}
-                    accounts={accounts}
-                    transactions={transactions}
-                    onOpenModal={setModal}
-                    onOpenMessages={() => setMessagesOpen(true)}
-                    onExecuteTransfer={executeTransfer}
-                    onSignOut={() => navigate("#/signin")}
-                    embeddedInFrame
-                  />
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div key={section} className="anim-fade">
+          <div key={section} className="anim-fade">
           {(() => {
             const activeAcc = accounts.find((a) => a.id === section);
             const isBusinessSection = activeAcc?.group === "business";
@@ -1065,8 +997,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
             <BillPayView accounts={accounts} transactions={transactions} onExecuteTransfer={executeTransfer} />
           )}
           {section === "settings" && <SecuritySettingsView />}
-            </div>
-          )}
+          </div>
         </main>
       </div>
 

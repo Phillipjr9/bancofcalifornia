@@ -821,33 +821,6 @@ export const BUSINESS_CASHFLOW: CashFlowMonth[] = [];
 
 export const STATEMENTS_LIST: { period: string; status: string; date: string }[] = [];
 
-export const RELATIONSHIP_BANKERS = {
-  business: {
-    name: "Elena Morales",
-    title: "VP, Commercial Relationship Manager",
-    office: "Santa Ana · Orange County Commercial Center",
-    phone: "(949) 555-0194",
-    email: "e.morales@bancofcal.com",
-    initials: "EM",
-  },
-  credit: {
-    name: "Marcus Holloway",
-    title: "SVP, Middle Market Credit & Lending",
-    office: "Los Angeles · Downtown Financial District",
-    phone: "(213) 555-0178",
-    email: "m.holloway@bancofcal.com",
-    initials: "MH",
-  },
-  cre: {
-    name: "Victoria Chang",
-    title: "Managing Director, Commercial Real Estate",
-    office: "Irvine Spectrum · CRE & SBA 504 Division",
-    phone: "(949) 555-0162",
-    email: "v.chang@bancofcal.com",
-    initials: "VC",
-  },
-};
-
 export function formatCurrency(amount: number, showSign = false): string {
   const abs = Math.abs(amount).toLocaleString("en-US", {
     minimumFractionDigits: 2,
