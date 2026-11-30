@@ -550,7 +550,10 @@ function AccountScreen({
   const isLoan = account.kind === "loan";
   const heroValue = isLoan || account.id === "business-card" ? account.balance : account.available;
   const heroLabel = account.kind === "deposit" ? "Available Balance" : "Current Balance";
-  const displayName = MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
+  const displayName =
+    account.id === "checking" && account.group === "business"
+      ? "BUSINESS CHECKING-"
+      : MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
 
   const PAGE_SIZE = 5;
   const totalTxPages = Math.max(1, Math.ceil(transactions.length / PAGE_SIZE));
