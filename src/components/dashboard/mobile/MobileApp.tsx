@@ -107,6 +107,14 @@ export function MobileApp({
 
   const selected = orderedAccounts.find((a) => a.id === selectedId) ?? orderedAccounts[0];
 
+  const openZelle = () => {
+    const preferredFrom =
+      selected?.kind === "deposit"
+        ? selected.id
+        : orderedAccounts.find((a) => a.kind === "deposit")?.id ?? "checking";
+    onOpenModal({ kind: "zelle", accountId: preferredFrom });
+  };
+
   const openAccount = (id: AccountId) => {
     if (id === "business-card") {
       setScreen("corp");
@@ -164,6 +172,7 @@ export function MobileApp({
                 onOpenCorp={() => setScreen("corp")}
                 onOpenAlerts={() => setScreen("alerts")}
                 onOpenDelivery={() => setScreen("delivery")}
+                onOpenZelle={openZelle}
               />
             )}
             {screen === "account" && (
@@ -245,6 +254,10 @@ export function MobileApp({
           onSettings={() => {
             setMoreOpen(false);
             setScreen("settings");
+          }}
+          onZelle={() => {
+            setMoreOpen(false);
+            openZelle();
           }}
           onSignOut={onSignOut}
         />
@@ -368,12 +381,14 @@ function HomeScreen({
   onOpenCorp,
   onOpenAlerts,
   onOpenDelivery,
+  onOpenZelle,
 }: {
   accounts: AccountRecord[];
   onOpenAccount: (id: AccountId) => void;
   onOpenCorp: () => void;
   onOpenAlerts: () => void;
   onOpenDelivery: () => void;
+  onOpenZelle: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? accounts : accounts.slice(0, 5);
@@ -511,7 +526,7 @@ function HomeScreen({
         <p className="text-[11px] font-bold uppercase tracking-wider text-[#5b6770]">
           Mobile Banking Features
         </p>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <button
             type="button"
             onClick={onOpenCorp}
@@ -535,6 +550,14 @@ function HomeScreen({
           >
             <span className="block text-[12px] font-bold text-[#12242f]">eStatements</span>
             <span className="block text-[10.5px] text-[#007db6]">Delivery prefs →</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenZelle}
+            className="rounded-lg border border-[#dce3e8] bg-[#f8fafb] px-3 py-2.5 text-left"
+          >
+            <span className="block text-[12px] font-bold text-[#12242f]">Zelle®</span>
+            <span className="block text-[10.5px] text-[#007db6]">Send money →</span>
           </button>
         </div>
       </div>
@@ -1018,6 +1041,7 @@ function MoreSheet({
   onCorp,
   onMessages,
   onSettings,
+  onZelle,
   onSignOut,
 }: {
   onClose: () => void;
@@ -1026,11 +1050,13 @@ function MoreSheet({
   onCorp: () => void;
   onMessages: () => void;
   onSettings: () => void;
+  onZelle: () => void;
   onSignOut: () => void;
 }) {
   const rows = [
     { label: "Alerts (Account & Service)", icon: BellRingIcon, onClick: onAlerts },
     { label: "Delivery Preferences (eStatements)", icon: FileTextIcon, onClick: onDelivery },
+    { label: "Send with Zelle®", icon: TransferIcon, onClick: onZelle },
     { label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp },
     { label: "Messages", icon: ChatIcon, onClick: onMessages },
     { label: "Settings & Security", icon: SettingsGearIcon, onClick: onSettings },
