@@ -212,7 +212,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     city: "",
     segment: "Personal" as AdminCustomer["segment"],
     openedDate: new Date().toISOString().slice(0, 10),
-    historyCadence: "monthly" as "none" | "daily" | "weekly" | "monthly",
+    historyCadence: "none" as "none" | "daily" | "weekly" | "monthly",
   });
   const [selectedNewAccountKeys, setSelectedNewAccountKeys] = useState<string[]>(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
 
@@ -502,7 +502,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       city: "",
       segment: "Personal",
       openedDate: new Date().toISOString().slice(0, 10),
-      historyCadence: "monthly",
+      historyCadence: "none",
     });
     setSelectedNewAccountKeys(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
     setShowCreateCustomer(false);
