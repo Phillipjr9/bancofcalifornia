@@ -126,7 +126,7 @@ function loadStored<T>(key: string, fallback: T): T {
 
 function isPrimaryProfileRestricted(): boolean {
   try {
-    const raw = window.localStorage.getItem("banc-admin:customers");
+    const raw = window.localStorage.getItem("banc-admin:customers-v2");
     if (!raw) return false;
     const list = JSON.parse(raw) as { name?: string; status?: string }[];
     if (!Array.isArray(list)) return false;

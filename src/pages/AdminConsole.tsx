@@ -203,7 +203,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
 
   const [showCreateCustomer, setShowCreateCustomer] = useState(false);
-  const [newCustomer, setNewCustomer] = useState({ name: "", email: "", phone: "", city: "", segment: "Personal" as AdminCustomer["segment"] });
+  const [newCustomer, setNewCustomer] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    city: "",
+    segment: "Personal" as AdminCustomer["segment"],
+    openedDate: new Date().toISOString().slice(0, 10),
+    historyCadence: "monthly" as "none" | "daily" | "weekly" | "monthly",
+  });
   const [selectedNewAccountKeys, setSelectedNewAccountKeys] = useState<string[]>(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
 
   const [showIssueCard, setShowIssueCard] = useState(false);
@@ -354,9 +362,18 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter a customer name and email.");
       return;
     }
+    const openedDate = newCustomer.openedDate;
+    const opened = new Date(`${openedDate}T12:00:00Z`);
+    const now = new Date();
+    const tenYearsAgo = new Date(now);
+    tenYearsAgo.setUTCFullYear(now.getUTCFullYear() - 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(openedDate) || Number.isNaN(+opened) || opened > now || opened < tenYearsAgo) {
+      notify("Choose a valid opening date within the past 10 years.");
+      return;
+    }
+
     const id = `CUS-${1000 + customers.length + 1}`;
     const chosenTemplates = ACCOUNT_TEMPLATES.filter((t) => selectedNewAccountKeys.includes(t.key));
-    const todayIso = new Date().toISOString().slice(0, 10);
     const provisionedAccounts: AccountRecord[] = chosenTemplates.map((tpl, idx) => ({
       id: `admin-${Date.now()}-${idx}` as AccountRecord["id"],
       group: tpl.group,
@@ -372,14 +389,71 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       creditLimit: tpl.kind === "credit" ? 25000 : undefined,
       status: "Active",
       entityName: newCustomer.name.trim(),
-      openedDate: todayIso,
+      openedDate,
       monthlyFee: "$0.00 / mo",
     }));
+
+    // Build transaction history starting EXACTLY on openedDate
+    const initialTransactions: TransactionItem[] = [];
+    provisionedAccounts.forEach((acc, idx) => {
+      if (acc.kind === "deposit" && acc.balance > 0) {
+        initialTransactions.push({
+          id: `tx-open-${Date.now()}-${idx}`,
+          accountId: acc.id,
+          date: openedDate,
+          merchant: "Opening Deposit",
+          category: "Deposits",
+          method: "ACH",
+          amount: acc.balance,
+          status: "Posted",
+          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+          memo: "Initial account opening deposit",
+        });
+      }
+    });
+
+    if (newCustomer.historyCadence !== "none" && provisionedAccounts.length > 0) {
+      const stepDays =
+        newCustomer.historyCadence === "daily" ? 1 : newCustomer.historyCadence === "weekly" ? 7 : 30;
+      const depositMerchants = [
+        { merchant: "Direct Deposit · Payroll", category: "Payroll", memo: "ACH Direct Deposit" },
+        { merchant: "ACH Credit · Client Settlement", category: "Deposits", memo: "Electronic Settlement" },
+      ];
+      const purchaseMerchants = [
+        { merchant: "Whole Foods Market", category: "Groceries", memo: "POS Debit Card Purchase" },
+        { merchant: "Chevron Station #412", category: "Fuel & Transit", memo: "POS Debit Card Purchase" },
+        { merchant: "Southern California Edison", category: "Utilities", memo: "Recurring Utility Payment" },
+        { merchant: "Amazon Marketplace", category: "Retail", memo: "Online Debit Purchase" },
+      ];
+      const cursor = new Date(opened);
+      cursor.setUTCDate(cursor.getUTCDate() + stepDays);
+      for (let eventIndex = 0; cursor <= now && initialTransactions.length < 5000; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
+        const account = provisionedAccounts[eventIndex % provisionedAccounts.length];
+        const purchase = Math.round((18 + ((eventIndex * 31) % 160)) * 100) / 100;
+        const isDeposit = eventIndex % 3 === 0;
+        const tpl = isDeposit
+          ? depositMerchants[eventIndex % depositMerchants.length]
+          : purchaseMerchants[eventIndex % purchaseMerchants.length];
+        initialTransactions.push({
+          id: `tx-cust-${Date.now()}-${eventIndex}`,
+          accountId: account.id,
+          date: cursor.toISOString().slice(0, 10),
+          merchant: tpl.merchant,
+          category: tpl.category,
+          method: isDeposit ? "ACH" : "Debit Card",
+          amount: isDeposit ? purchase * 8 : -purchase,
+          status: "Posted",
+          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
+          memo: tpl.memo,
+        });
+      }
+    }
 
     const totalDepositBalance = provisionedAccounts
       .filter((a) => a.kind === "deposit")
       .reduce((sum, a) => sum + a.balance, 0);
 
+    const sinceLabel = opened.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
     const customer: AdminCustomer = {
       id,
       name: newCustomer.name.trim(),
@@ -387,7 +461,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       email: newCustomer.email.trim(),
       phone: newCustomer.phone.trim() || "Not provided",
       city: newCustomer.city.trim() || "Not provided",
-      since: "Just now",
+      since: sinceLabel,
       accounts: provisionedAccounts.length,
       balance: totalDepositBalance,
       kyc: "Pending",
@@ -397,14 +471,26 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     if (provisionedAccounts.length > 0) {
       setAdminAccounts((prev) => [...provisionedAccounts, ...prev]);
     }
-    setNewCustomer({ name: "", email: "", phone: "", city: "", segment: "Personal" });
+    if (initialTransactions.length > 0) {
+      initialTransactions.sort((a, b) => (a.date < b.date ? 1 : -1));
+      setAdminTransactions((prev) => [...initialTransactions, ...prev]);
+    }
+    setNewCustomer({
+      name: "",
+      email: "",
+      phone: "",
+      city: "",
+      segment: "Personal",
+      openedDate: new Date().toISOString().slice(0, 10),
+      historyCadence: "monthly",
+    });
     setSelectedNewAccountKeys(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
     setShowCreateCustomer(false);
     pushAudit(
       "Customer created",
-      `${customer.name} (${customer.id}) created with ${provisionedAccounts.length} provisioned account(s): ${chosenTemplates.map((t) => t.name).join(", ") || "none"}.`,
+      `${customer.name} (${customer.id}) opened ${openedDate} with ${provisionedAccounts.length} account(s) and ${initialTransactions.length} transaction(s) starting ${openedDate}.`,
     );
-    notify(`${customer.name} created with ${provisionedAccounts.length} account(s).`);
+    notify(`${customer.name} created (opened ${openedDate}) with ${initialTransactions.length} transaction(s).`);
   };
 
   const toggleStaffStatus = (id: string) => {
@@ -708,7 +794,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const resetAdminDemo = () => {
     try {
-      const keys = ["customers", "approvals", "exceptions", "cards", "audit", "staff", "draft-rates", "rates", "features"];
+      const keys = ["customers", "customers-v2", "approvals", "exceptions", "cards", "audit", "staff", "staff-v2", "draft-rates", "rates", "features"];
       keys.forEach((k) => window.localStorage.removeItem(`banc-admin:${k}`));
       window.localStorage.removeItem(SHARED_ACCOUNTS_KEY);
       window.localStorage.removeItem(SHARED_TRANSACTIONS_KEY);
@@ -1327,6 +1413,65 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] placeholder:text-[#8fa0aa] focus:border-[#007db6] focus:ring-1 focus:ring-[#007db6]/15"
                           placeholder="Enter customer city"
                         />
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-opened" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Account opening date (backdate)
+                        </label>
+                        <input
+                          id="new-customer-opened"
+                          type="date"
+                          value={newCustomer.openedDate}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, openedDate: e.target.value })}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                        />
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {[
+                            { label: "Today", years: 0 },
+                            { label: "1Y ago", years: 1 },
+                            { label: "3Y ago", years: 3 },
+                            { label: "5Y ago", years: 5 },
+                          ].map((p) => (
+                            <button
+                              key={p.label}
+                              type="button"
+                              onClick={() => {
+                                const d = new Date();
+                                d.setUTCFullYear(d.getUTCFullYear() - p.years);
+                                setNewCustomer({ ...newCustomer, openedDate: d.toISOString().slice(0, 10) });
+                              }}
+                              className="rounded-full border border-[#d5dde3] bg-[#f7f9fa] px-2.5 py-0.5 text-[10.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="new-customer-cadence" className="text-[12px] font-semibold text-[#3c4c58]">
+                          Transaction history from opening date
+                        </label>
+                        <select
+                          id="new-customer-cadence"
+                          value={newCustomer.historyCadence}
+                          onChange={(e) =>
+                            setNewCustomer({
+                              ...newCustomer,
+                              historyCadence: e.target.value as "none" | "daily" | "weekly" | "monthly",
+                            })
+                          }
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                        >
+                          <option value="monthly">Monthly activity from opening date</option>
+                          <option value="weekly">Weekly activity from opening date</option>
+                          <option value="daily">Daily activity from opening date</option>
+                          <option value="none">Opening deposit only</option>
+                        </select>
+                        <p className="mt-1 text-[10.5px] text-[#7a8894]">
+                          Opening deposit &amp; history always start on {newCustomer.openedDate} exactly.
+                        </p>
                       </div>
 
                       <div className="sm:col-span-2">
