@@ -55,15 +55,15 @@ type AccountTemplate = {
 };
 
 const ACCOUNT_TEMPLATES: AccountTemplate[] = [
-  { key: "personal-checking", name: "Personal Checking", group: "personal", kind: "deposit", defaultBalance: 5000 },
-  { key: "personal-savings", name: "High-Yield Savings", group: "personal", kind: "deposit", defaultBalance: 15000 },
-  { key: "personal-cd", name: "12-Month CD", group: "personal", kind: "deposit", defaultBalance: 25000 },
-  { key: "personal-mortgage", name: "Home Mortgage", group: "personal", kind: "loan", defaultBalance: 320000 },
-  { key: "business-checking", name: "Business Checking", group: "business", kind: "deposit", defaultBalance: 45000 },
-  { key: "business-mm", name: "Business Money Market", group: "business", kind: "deposit", defaultBalance: 85000 },
+  { key: "personal-checking", name: "Personal Checking", group: "personal", kind: "deposit", defaultBalance: 0 },
+  { key: "personal-savings", name: "High-Yield Savings", group: "personal", kind: "deposit", defaultBalance: 0 },
+  { key: "personal-cd", name: "12-Month CD", group: "personal", kind: "deposit", defaultBalance: 0 },
+  { key: "personal-mortgage", name: "Home Mortgage", group: "personal", kind: "loan", defaultBalance: 0 },
+  { key: "business-checking", name: "Business Checking", group: "business", kind: "deposit", defaultBalance: 0 },
+  { key: "business-mm", name: "Business Money Market", group: "business", kind: "deposit", defaultBalance: 0 },
   { key: "business-card", name: "BancEdge® Corporate Card", group: "business", kind: "credit", defaultBalance: 0 },
   { key: "business-loc", name: "Business Line of Credit", group: "business", kind: "credit", defaultBalance: 0 },
-  { key: "commercial-loan", name: "Commercial Term Loan", group: "business", kind: "loan", defaultBalance: 150000 },
+  { key: "commercial-loan", name: "Commercial Term Loan", group: "business", kind: "loan", defaultBalance: 0 },
 ];
 
 const DEFAULT_TEMPLATES_BY_SEGMENT: Record<AdminCustomer["segment"], string[]> = {
@@ -386,8 +386,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
       fullAccountNumber: `4028${Math.floor(100000 + Math.random() * 900000)}`,
       routingNumber: "122238200",
-      balance: tpl.defaultBalance,
-      available: tpl.kind === "credit" ? 25000 : tpl.defaultBalance,
+      balance: 0,
+      available: tpl.kind === "credit" ? 25000 : 0,
       creditLimit: tpl.kind === "credit" ? 25000 : undefined,
       status: "Active",
       entityName: newCustomer.name.trim(),
@@ -395,24 +395,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       monthlyFee: "$0.00 / mo",
     }));
 
-    // Build transaction history starting EXACTLY on openedDate
+    // Build transaction history starting EXACTLY on openedDate (no hardcoded opening balance)
     const initialTransactions: TransactionItem[] = [];
-    provisionedAccounts.forEach((acc, idx) => {
-      if (acc.kind === "deposit" && acc.balance > 0) {
-        initialTransactions.push({
-          id: `tx-open-${Date.now()}-${idx}`,
-          accountId: acc.id,
-          date: openedDate,
-          merchant: "Opening Deposit",
-          category: "Deposits",
-          method: "ACH",
-          amount: acc.balance,
-          status: "Posted",
-          reference: `BOC-${Math.floor(100000 + Math.random() * 900000)}`,
-          memo: "Initial account opening deposit",
-        });
-      }
-    });
 
     if (newCustomer.historyCadence !== "none" && provisionedAccounts.length > 0) {
       const stepDays =
@@ -435,15 +419,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       ];
       const perAccountCount: Record<string, number> = {};
       const cursor = new Date(opened);
-      cursor.setUTCDate(cursor.getUTCDate() + stepDays);
       for (let eventIndex = 0; cursor <= now && initialTransactions.length < 5000; cursor.setUTCDate(cursor.getUTCDate() + stepDays), eventIndex++) {
         for (const account of provisionedAccounts) {
           if (initialTransactions.length >= 5000) break;
           const accIdx = perAccountCount[account.id] ?? 0;
           perAccountCount[account.id] = accIdx + 1;
           const purchase = Math.round((9.5 + ((accIdx * 31 + eventIndex * 17) % 165) + (accIdx % 4) * 0.25) * 100) / 100;
-          // Every account gets a realistic everyday mix: ~1 deposit (+) for every 2 debits (-)
-          const isDeposit = accIdx % 3 === 1;
+          // Start each account with a deposit on openedDate (accIdx === 0), then ~1 deposit (+) for every 2 debits (-)
+          const isDeposit = accIdx % 3 === 0;
           const tpl = isDeposit
             ? depositMerchants[accIdx % depositMerchants.length]
             : purchaseMerchants[accIdx % purchaseMerchants.length];
@@ -464,7 +447,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       initialTransactions.sort((a, b) => b.date.localeCompare(a.date));
     }
 
-    const totalDepositBalance = provisionedAccounts
+    // Calculate every account's balance directly from its transaction history
+    const calculatedAccounts: AccountRecord[] = provisionedAccounts.map((acc) => {
+      const txSum = Math.round(
+        initialTransactions
+          .filter((t) => t.accountId === acc.id)
+          .reduce((sum, t) => sum + t.amount, 0) * 100,
+      ) / 100;
+      return {
+        ...acc,
+        balance: txSum,
+        available: acc.kind === "credit" ? Math.max(0, (acc.creditLimit ?? 25000) - Math.max(0, txSum)) : txSum,
+      };
+    });
+
+    const totalDepositBalance = calculatedAccounts
       .filter((a) => a.kind === "deposit")
       .reduce((sum, a) => sum + a.balance, 0);
 
@@ -485,8 +482,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       status: "Active",
     };
     setCustomers((prev) => [customer, ...prev]);
-    if (provisionedAccounts.length > 0) {
-      setAdminAccounts((prev) => [...provisionedAccounts, ...prev]);
+    if (calculatedAccounts.length > 0) {
+      setAdminAccounts((prev) => [...calculatedAccounts, ...prev]);
     }
     if (initialTransactions.length > 0) {
       initialTransactions.sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -649,7 +646,24 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       }
     }
     generated.sort((a, b) => b.date.localeCompare(a.date));
-    setAdminTransactions((prev) => [...generated, ...prev]);
+    const nextTransactions = [...generated, ...adminTransactions];
+    setAdminTransactions(nextTransactions);
+    const affectedIds = new Set(generated.map((t) => t.accountId));
+    setAdminAccounts((prev) =>
+      prev.map((acc) => {
+        if (!affectedIds.has(acc.id)) return acc;
+        const txSum = Math.round(
+          nextTransactions
+            .filter((t) => t.accountId === acc.id)
+            .reduce((sum, t) => sum + t.amount, 0) * 100,
+        ) / 100;
+        return {
+          ...acc,
+          balance: txSum,
+          available: acc.kind === "credit" ? Math.max(0, (acc.creditLimit ?? 25000) - Math.max(0, txSum)) : txSum,
+        };
+      }),
+    );
     pushAudit("Ledger history injected", `${generated.length} backdated transaction(s) generated from ${historyStart} through ${historyEnd} at ${historyCadence} cadence.`);
     notify(`${generated.length} ledger transactions generated.`);
   };
