@@ -1,4 +1,5 @@
-import { syncKeyToDatabase } from "./dbSync";
+import { resolveActiveCustomer } from "./activeCustomer";
+import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 type ActiveCustomer = {
   id?: string;
@@ -23,13 +24,11 @@ function isJaneCustomer(customer: ActiveCustomer): boolean {
 }
 
 function readActiveCustomer(): ActiveCustomer {
-  try {
-    const raw = window.localStorage.getItem("boc-active-customer");
-    if (!raw) return {};
-    return JSON.parse(raw) as ActiveCustomer;
-  } catch {
-    return {};
+  const resolved = resolveActiveCustomer();
+  if (resolved.id || resolved.email || resolved.name !== "Account Holder") {
+    return resolved;
   }
+  return {};
 }
 
 function customerKey(customer: ActiveCustomer): string {
@@ -40,18 +39,12 @@ function customerKey(customer: ActiveCustomer): string {
 }
 
 function readStore(): TransferPinStore {
-  try {
-    const raw = window.localStorage.getItem(TRANSFER_PIN_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as TransferPinStore;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = getCachedStateValue<TransferPinStore>(TRANSFER_PIN_KEY, {});
+  return parsed && typeof parsed === "object" ? { ...parsed } : {};
 }
 
 function writeStore(store: TransferPinStore): void {
-  window.localStorage.setItem(TRANSFER_PIN_KEY, JSON.stringify(store));
+  setCachedStateValue(TRANSFER_PIN_KEY, store);
   syncKeyToDatabase(TRANSFER_PIN_KEY, store);
 }
 

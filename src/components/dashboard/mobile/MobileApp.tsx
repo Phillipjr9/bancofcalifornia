@@ -1,5 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatCurrency, type AccountRecord, type TransactionItem } from "../../../data/dashboardData";
+import {
+  formatLedgerDateLabel,
+  resolveActiveCustomer,
+  resolveSessionLocationLabel,
+  type ActiveCustomerIdentity,
+} from "../../../lib/activeCustomer";
 import type { ActionModalKind, TransferPayload } from "../TransferModal";
 import {
   EXTERNAL_ACCOUNTS_KEY,
@@ -420,39 +426,42 @@ function HomeScreen({
   onOpenModal: (m: ActionModalKind) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [activeCustomer, setActiveCustomer] = useState<ActiveCustomerIdentity>(() =>
+    resolveActiveCustomer(),
+  );
   const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
     getLinkedExternalAccounts(),
   );
 
   useEffect(() => {
-    const refreshExternal = () => setLinkedExternalAccounts(getLinkedExternalAccounts());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternal();
+    const refreshAll = () => {
+      setLinkedExternalAccounts(getLinkedExternalAccounts());
+      setActiveCustomer(resolveActiveCustomer());
     };
-    window.addEventListener("boc-external-accounts-updated", refreshExternal);
-    window.addEventListener("boc-db-hydrated", refreshExternal);
+    const onStorage = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === EXTERNAL_ACCOUNTS_KEY ||
+        event.key === "boc-active-customer" ||
+        event.key === "banc-admin:customers-v2"
+      ) {
+        refreshAll();
+      }
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshAll);
+    window.addEventListener("boc-db-hydrated", refreshAll);
+    window.addEventListener("boc-profile-updated", refreshAll);
     window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener("boc-external-accounts-updated", refreshExternal);
-      window.removeEventListener("boc-db-hydrated", refreshExternal);
+      window.removeEventListener("boc-external-accounts-updated", refreshAll);
+      window.removeEventListener("boc-db-hydrated", refreshAll);
+      window.removeEventListener("boc-profile-updated", refreshAll);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
 
   const visible = showAll ? accounts : accounts.slice(0, 5);
-  const activeName = (() => {
-    try {
-      const raw = window.localStorage.getItem("boc-active-customer");
-      if (raw) {
-        const parsed = JSON.parse(raw) as { name?: string };
-        if (parsed?.name) return parsed.name;
-      }
-    } catch {
-      /* ignore */
-    }
-    return "Account Holder";
-  })();
-  const firstName = activeName.split(" ")[0] || "Account Holder";
+  const firstName = activeCustomer.name.split(" ")[0] || "Account Holder";
 
   return (
     <div className="boc-pop">
@@ -461,7 +470,7 @@ function HomeScreen({
       <div className="px-4 pt-3.5">
         <h1 className="text-[19px] font-bold text-[#12242f]">Welcome, {firstName}</h1>
         <p className="mt-0.5 text-[13.5px] text-[#5b6770]">
-          Last Login: {new Date().toLocaleDateString("en-US")}
+          Last Login: {new Date().toLocaleDateString("en-US")} · {resolveSessionLocationLabel(activeCustomer.city)}
         </p>
       </div>
 
@@ -712,23 +721,39 @@ function AccountScreen({
       ? "BUSINESS ADVANTAGE CHECKING-"
       : MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
 
-  const PAGE_SIZE = 5;
-  const totalTxPages = Math.max(1, Math.ceil(transactions.length / PAGE_SIZE));
+  const sortedTransactions = useMemo(() => {
+    const parseTime = (dateStr: string): number => {
+      const iso = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr;
+      const ts = Date.parse(iso);
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+    return [...transactions].sort((a, b) => {
+      if (a.status === "Pending" && b.status !== "Pending") return -1;
+      if (a.status !== "Pending" && b.status === "Pending") return 1;
+      const diff = parseTime(b.date) - parseTime(a.date);
+      return diff !== 0 ? diff : b.date.localeCompare(a.date);
+    });
+  }, [transactions]);
+
+  const PAGE_SIZE = 10;
+  const totalTxPages = Math.max(1, Math.ceil(sortedTransactions.length / PAGE_SIZE));
   const safeTxPage = Math.min(txPage, totalTxPages - 1);
   const txStart = safeTxPage * PAGE_SIZE;
-  const pageTransactions = transactions.slice(txStart, txStart + PAGE_SIZE);
-  const lastStatementDate = transactions[0]?.date ?? "N/A";
+  const pageTransactions = sortedTransactions.slice(txStart, txStart + PAGE_SIZE);
+  const lastStatementDate = sortedTransactions[0]
+    ? formatLedgerDateLabel(sortedTransactions[0].date)
+    : "N/A";
 
   const selectedTxIndex = selectedTxId
-    ? transactions.findIndex((tx) => tx.id === selectedTxId)
+    ? sortedTransactions.findIndex((tx) => tx.id === selectedTxId)
     : -1;
-  const selectedTx = selectedTxIndex >= 0 ? transactions[selectedTxIndex] : null;
+  const selectedTx = selectedTxIndex >= 0 ? sortedTransactions[selectedTxIndex] : null;
 
   const stepSelectedTx = (dir: -1 | 1) => {
     if (selectedTxIndex < 0) return;
     const nextIdx = selectedTxIndex + dir;
-    if (nextIdx < 0 || nextIdx >= transactions.length) return;
-    setSelectedTxId(transactions[nextIdx].id);
+    if (nextIdx < 0 || nextIdx >= sortedTransactions.length) return;
+    setSelectedTxId(sortedTransactions[nextIdx].id);
     setTxPage(Math.floor(nextIdx / PAGE_SIZE));
   };
 
@@ -788,13 +813,13 @@ function AccountScreen({
             <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
               TRANSACTION HISTORY
             </h2>
-            {transactions.length > 0 && (
+            {sortedTransactions.length > 0 && (
               <p className="text-[11.5px] text-[#7a8894]">
-                Showing {txStart + 1}–{Math.min(txStart + PAGE_SIZE, transactions.length)} of {transactions.length.toLocaleString()}
+                Showing {txStart + 1}–{Math.min(txStart + PAGE_SIZE, sortedTransactions.length)} of {sortedTransactions.length.toLocaleString()}
               </p>
             )}
           </div>
-          {transactions.length > PAGE_SIZE && (
+          {sortedTransactions.length > PAGE_SIZE && (
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -834,7 +859,7 @@ function AccountScreen({
                     {tx.merchant}
                   </span>
                   <span className="block text-[11.5px] text-[#8a97a1]">
-                    {tx.date} · {tx.method}
+                    {formatLedgerDateLabel(tx.date)} · {tx.method}
                     {tx.status === "Pending" ? " · Pending" : ""}
                   </span>
                 </span>
@@ -885,7 +910,7 @@ function AccountScreen({
                 {formatCurrency(selectedTx.amount, true)}
               </p>
               <p className="mt-1 text-[12px] font-semibold text-[#5b6770]">
-                {selectedTx.status} · {selectedTx.date}
+                {selectedTx.status} · {formatLedgerDateLabel(selectedTx.date)}
               </p>
             </div>
 
@@ -915,7 +940,7 @@ function AccountScreen({
               <button
                 type="button"
                 onClick={() => stepSelectedTx(1)}
-                disabled={selectedTxIndex < 0 || selectedTxIndex >= transactions.length - 1}
+                disabled={selectedTxIndex < 0 || selectedTxIndex >= sortedTransactions.length - 1}
                 className="rounded-full bg-[#007db6] px-3 py-1.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
@@ -1007,18 +1032,7 @@ function AccountScreen({
         {showCardArt && (
           <div className="mt-4">
             <BancCard
-              holder={(() => {
-                try {
-                  const raw = window.localStorage.getItem("boc-active-customer");
-                  if (raw) {
-                    const parsed = JSON.parse(raw) as { name?: string };
-                    if (parsed?.name) return parsed.name;
-                  }
-                } catch {
-                  /* ignore */
-                }
-                return "Account Holder";
-              })()}
+              holder={resolveActiveCustomer().name || "Account Holder"}
               last4="4821"
               expiry="08/29"
               variant="debit"

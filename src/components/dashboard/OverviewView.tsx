@@ -5,6 +5,12 @@ import {
   type TransactionItem,
 } from "../../data/dashboardData";
 import {
+  formatLedgerDateLabel,
+  resolveActiveCustomer,
+  resolveSessionLocationLabel,
+  type ActiveCustomerIdentity,
+} from "../../lib/activeCustomer";
+import {
   EXTERNAL_ACCOUNTS_KEY,
   getLinkedExternalAccounts,
   type LinkedExternalAccount,
@@ -82,21 +88,36 @@ export function OverviewView({
 
   const byId = (id: AccountRecord["id"]) => accounts.find((a) => a.id === id);
   const [railOpen, setRailOpen] = useState(true);
+  const [activeCustomer, setActiveCustomer] = useState<ActiveCustomerIdentity>(() =>
+    resolveActiveCustomer(),
+  );
   const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
     getLinkedExternalAccounts(),
   );
 
   useEffect(() => {
-    const refreshExternal = () => setLinkedExternalAccounts(getLinkedExternalAccounts());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternal();
+    const refreshAll = () => {
+      setLinkedExternalAccounts(getLinkedExternalAccounts());
+      setActiveCustomer(resolveActiveCustomer());
     };
-    window.addEventListener("boc-external-accounts-updated", refreshExternal);
-    window.addEventListener("boc-db-hydrated", refreshExternal);
+    const onStorage = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === EXTERNAL_ACCOUNTS_KEY ||
+        event.key === "boc-active-customer" ||
+        event.key === "banc-admin:customers-v2"
+      ) {
+        refreshAll();
+      }
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshAll);
+    window.addEventListener("boc-db-hydrated", refreshAll);
+    window.addEventListener("boc-profile-updated", refreshAll);
     window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener("boc-external-accounts-updated", refreshExternal);
-      window.removeEventListener("boc-db-hydrated", refreshExternal);
+      window.removeEventListener("boc-external-accounts-updated", refreshAll);
+      window.removeEventListener("boc-db-hydrated", refreshAll);
+      window.removeEventListener("boc-profile-updated", refreshAll);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -269,22 +290,12 @@ export function OverviewView({
         <div>
           <p className="text-[12px] font-semibold text-[#7a8894]">{todayLabel}</p>
           <h1 className="mt-1 font-display text-[1.7rem] font-bold leading-tight text-[#12242f] sm:text-[2rem]">
-            Good afternoon,{" "}
-            {(() => {
-              try {
-                const raw = window.localStorage.getItem("boc-active-customer");
-                if (raw) {
-                  const parsed = JSON.parse(raw) as { name?: string };
-                  if (parsed?.name) return parsed.name.split(" ")[0];
-                }
-              } catch {
-                /* ignore */
-              }
-              return "Account Holder";
-            })()}
+            {now.getHours() < 12 ? "Good morning" : now.getHours() < 17 ? "Good afternoon" : "Good evening"},{" "}
+            {activeCustomer.name.split(" ")[0] || "Account Holder"}
           </h1>
           <p className="mt-1 text-[13px] text-[#5b6770]">
-            Last sign-in: today, {signInTime} · Irvine, CA · <span className="font-semibold text-[#1e7b45]">All accounts secure</span>
+            Last sign-in: today, {signInTime} · {resolveSessionLocationLabel(activeCustomer.city)} ·{" "}
+            <span className="font-semibold text-[#1e7b45]">All accounts secure</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-4">
@@ -544,7 +555,7 @@ export function OverviewView({
                             {tx.merchant}
                           </p>
                           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#7a8894]">
-                            <span>{tx.date}</span>
+                            <span>{formatLedgerDateLabel(tx.date)}</span>
                             <span className="text-[#c3cdd4]">·</span>
                             <span>{txAccount ? `${txAccount.shortName} (${txAccount.mask})` : tx.accountId}</span>
                             <span className="text-[#c3cdd4]">·</span>

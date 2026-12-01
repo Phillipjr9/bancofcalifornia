@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatCurrency, type AccountRecord } from "../../../data/dashboardData";
+import { resolveActiveCustomer } from "../../../lib/activeCustomer";
 import type { TransferPayload } from "../TransferModal";
 import type { AccountId } from "../../../lib/router";
 import {
@@ -27,19 +28,11 @@ function mobileAccountOptionLabel(account: AccountRecord): string {
 }
 
 function getActiveCustomerProfile(): { name: string; email: string } {
-  try {
-    const raw = window.localStorage.getItem("boc-active-customer");
-    if (raw) {
-      const parsed = JSON.parse(raw) as { name?: string; email?: string };
-      return {
-        name: parsed?.name || "Account Holder",
-        email: parsed?.email || "account@bancofcal.com",
-      };
-    }
-  } catch {
-    /* ignore */
-  }
-  return { name: "Account Holder", email: "account@bancofcal.com" };
+  const active = resolveActiveCustomer();
+  return {
+    name: active.name || "Account Holder",
+    email: active.email || "account@bancofcal.com",
+  };
 }
 
 function CameraIcon({ className }: { className?: string }) {

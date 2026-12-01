@@ -51,8 +51,15 @@ import {
 } from "../data/dashboardData";
 import { dashboardHref, navigate, type AccountId, type DashboardSection } from "../lib/router";
 import {
+  localIsoDate,
+  resolveActiveCustomer,
+  resolveSessionLocationLabel,
+  type ActiveCustomerIdentity,
+} from "../lib/activeCustomer";
+import {
   getCachedStateValue,
   hasHydrationAttempted,
+  hydrateFromDatabase,
   removeCachedStateValue,
   setCachedStateValue,
   syncKeyToDatabase,
@@ -123,19 +130,10 @@ function loadStored<T>(key: string, fallback: T): T {
   return Array.isArray(cached) ? cached : fallback;
 }
 
-type ActiveCustomer = { id?: string; name: string; email?: string };
+type ActiveCustomer = ActiveCustomerIdentity;
 
 function readActiveCustomer(): ActiveCustomer {
-  try {
-    const raw = window.localStorage.getItem("boc-active-customer");
-    if (raw) {
-      const parsed = JSON.parse(raw) as ActiveCustomer;
-      if (parsed?.name) return parsed;
-    }
-  } catch {
-    /* fallback */
-  }
-  return { name: "Account Holder" };
+  return resolveActiveCustomer();
 }
 
 function customerInitials(name: string): string {
@@ -198,6 +196,15 @@ function isBusinessOnlyActiveProfile(): boolean {
 export function Dashboard({ section }: { section: DashboardSection }) {
   const [activeCustomer, setActiveCustomer] = useState<ActiveCustomer>(() => readActiveCustomer());
   const [isProfileLocked, setIsProfileLocked] = useState<boolean>(() => isPrimaryProfileRestricted());
+  const [hydratingInitial, setHydratingInitial] = useState<boolean>(() => !hasHydrationAttempted());
+  const signInTimeLabel = useMemo(
+    () => new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    [],
+  );
+  const sessionLocationLabel = useMemo(
+    () => resolveSessionLocationLabel(activeCustomer.city),
+    [activeCustomer.city],
+  );
 
   useEffect(() => {
     const syncAll = () => {
@@ -206,6 +213,14 @@ export function Dashboard({ section }: { section: DashboardSection }) {
       setAccounts(loadStored(ACCOUNTS_KEY, [] as AccountRecord[]));
       setTransactions(loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]));
     };
+    if (!hasHydrationAttempted()) {
+      void hydrateFromDatabase().finally(() => {
+        syncAll();
+        setHydratingInitial(false);
+      });
+    } else {
+      setHydratingInitial(false);
+    }
     window.addEventListener("storage", syncAll);
     window.addEventListener("focus", syncAll);
     window.addEventListener("boc-db-hydrated", syncAll);
@@ -224,6 +239,8 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const [transactions, setTransactions] = useState<TransactionItem[]>(() =>
     loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]),
   );
+  const skipInitialAccountsSync = useRef(true);
+  const skipInitialTransactionsSync = useRef(true);
 
   useEffect(() => {
     if (!isBusinessOnlyActiveProfile()) return;
@@ -256,30 +273,34 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   }, [activeCustomer]);
 
   useEffect(() => {
-    try {
-      if (hasHydrationAttempted() || accounts.length > 0 || localStorage.getItem(ACCOUNTS_KEY) !== null) {
-        setCachedStateValue(ACCOUNTS_KEY, accounts);
-      }
-    } catch {
-      setCachedStateValue(ACCOUNTS_KEY, accounts);
+    if (skipInitialAccountsSync.current) {
+      skipInitialAccountsSync.current = false;
+      return;
     }
-    syncKeyToDatabase(ACCOUNTS_KEY, accounts);
+    if (!hasHydrationAttempted() && accounts.length === 0) return;
+    const changed = setCachedStateValue(ACCOUNTS_KEY, accounts);
+    if (changed) {
+      syncKeyToDatabase(ACCOUNTS_KEY, accounts);
+    }
   }, [accounts]);
 
   useEffect(() => {
-    try {
-      if (hasHydrationAttempted() || transactions.length > 0 || localStorage.getItem(TRANSACTIONS_KEY) !== null) {
-        setCachedStateValue(TRANSACTIONS_KEY, transactions);
-      }
-    } catch {
-      setCachedStateValue(TRANSACTIONS_KEY, transactions);
+    if (skipInitialTransactionsSync.current) {
+      skipInitialTransactionsSync.current = false;
+      return;
     }
-    syncKeyToDatabase(TRANSACTIONS_KEY, transactions);
+    if (!hasHydrationAttempted() && transactions.length === 0) return;
+    const changed = setCachedStateValue(TRANSACTIONS_KEY, transactions);
+    if (changed) {
+      syncKeyToDatabase(TRANSACTIONS_KEY, transactions);
+    }
   }, [transactions]);
 
   const resetDemoData = () => {
     removeCachedStateValue(ACCOUNTS_KEY);
     removeCachedStateValue(TRANSACTIONS_KEY);
+    syncKeyToDatabase(ACCOUNTS_KEY, []);
+    syncKeyToDatabase(TRANSACTIONS_KEY, []);
     setAccounts([]);
     setTransactions([]);
     setProfileOpen(false);
@@ -317,12 +338,12 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   };
 
   const executeTransfer = (payload: TransferPayload) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localIsoDate();
     const ref = `BOC-${Math.floor(100000 + Math.random() * 900000)}`;
     const newTxs: TransactionItem[] = [];
 
-    setAccounts((prev) =>
-      prev.map((acc) => {
+    setAccounts((prev) => {
+      const nextAccounts = prev.map((acc) => {
         if (payload.fromId === "business-credit" && acc.id === "business-credit") {
           return { ...acc, balance: acc.balance + payload.amount, available: Math.max(0, acc.available - payload.amount) };
         }
@@ -345,8 +366,34 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           return { ...acc, balance: nextBal, available: nextAvail };
         }
         return acc;
-      }),
-    );
+      });
+
+      const customers = getCachedStateValue<{ id?: string; name?: string; email?: string; balance?: number; accounts?: number }[]>(
+        "banc-admin:customers-v2",
+        [],
+      );
+      if (Array.isArray(customers) && customers.length > 0) {
+        const active = readActiveCustomer();
+        const totalRelationship =
+          Math.round(
+            nextAccounts
+              .filter((a) => a.kind === "deposit")
+              .reduce((sum, a) => sum + a.balance, 0) * 100,
+          ) / 100;
+        const updatedCustomers = customers.map((c) => {
+          const matches =
+            (active.id && c.id === active.id) ||
+            (active.email && c.email?.toLowerCase() === active.email.toLowerCase()) ||
+            c.name?.toLowerCase() === active.name.toLowerCase();
+          return matches ? { ...c, balance: totalRelationship, accounts: nextAccounts.length } : c;
+        });
+        if (setCachedStateValue("banc-admin:customers-v2", updatedCustomers)) {
+          syncKeyToDatabase("banc-admin:customers-v2", updatedCustomers);
+        }
+      }
+
+      return nextAccounts;
+    });
 
     if (payload.fromId !== "external") {
       newTxs.push({
@@ -563,7 +610,9 @@ export function Dashboard({ section }: { section: DashboardSection }) {
       </nav>
 
       <div className="border-t border-[#eef1f4] p-4">
-        <p className="text-[10.5px] text-[#8a97a1]">Last sign-in: today 8:42 AM · Irvine, CA</p>
+        <p className="text-[10.5px] text-[#8a97a1]">
+          Last sign-in: today {signInTimeLabel} · {sessionLocationLabel}
+        </p>
         <div className="mt-2.5 flex items-center justify-between">
           <a href="#" className="text-[11px] font-bold text-[#007db6] hover:underline">
             ← Public site
@@ -678,6 +727,30 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                 Open an Account
               </a>
             </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (hydratingInitial && accounts.length === 0 && transactions.length === 0) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#f2f5f8] font-sans text-[#12242f]">
+        <header className="border-b border-[#e2e7ec] bg-white px-6 py-4">
+          <div className="mx-auto flex max-w-[1200px] items-center justify-between">
+            <img src="/boc-logo-dark.svg" alt="Banc of California" className="h-8 w-auto" />
+            <span className="text-[11.5px] font-semibold text-[#5b6770]">Encrypted cloud sync</span>
+          </div>
+        </header>
+        <main className="flex flex-1 items-center justify-center px-4 py-16">
+          <div className="w-full max-w-md rounded-2xl border border-[#e2e7ec] bg-white p-8 text-center shadow-[0_12px_36px_rgba(1,26,41,0.06)]">
+            <div className="mx-auto h-10 w-10 animate-spin rounded-full border-[3px] border-[#d5dde3] border-t-[#007db6]" />
+            <p className="mt-5 font-display text-[17px] font-bold text-[#12242f]">
+              Syncing your accounts &amp; transaction ledger…
+            </p>
+            <p className="mt-1.5 text-[12.5px] text-[#5b6770]">
+              Retrieving live balances, profile settings, and complete activity history for this device.
+            </p>
           </div>
         </main>
       </div>

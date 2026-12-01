@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
 import { ADMIN_STAFF, type AdminStaff } from "../data/adminData";
-import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "../lib/dbSync";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  hydrateFromDatabase,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../lib/dbSync";
 import { navigate } from "../lib/router";
 import {
   ArrowRight,
@@ -189,12 +195,18 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
     return next;
   };
 
-  const onSubmit = (e: FormEvent) => {
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLockError(null);
     const next = validate();
     setErrors(next);
     if (Object.keys(next).length > 0) return;
+
+    // On a fresh device/browser, ensure cloud customer & ledger state is hydrated before checking credentials
+    if (!hasHydrationAttempted()) {
+      await hydrateFromDatabase();
+      normalizeBusinessOnlyCustomers();
+    }
 
     // Check if credentials match a Super Admin or Limited Admin
     try {
@@ -211,7 +223,11 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
           return;
         }
         setCachedStateValue("banc-admin:active-admin-id", matchedAdmin.id);
-        window.localStorage.setItem("banc-admin:authed", "true");
+        try {
+          window.localStorage.setItem("banc-admin:authed", "true");
+        } catch {
+          /* ignore */
+        }
         navigate("#/admin");
         return;
       }
@@ -248,10 +264,14 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
             return;
           }
           normalizeBusinessCheckingAccount(matchedCustomer);
-          window.localStorage.setItem(
-            "boc-active-customer",
-            JSON.stringify({ id: matchedCustomer.id, name: matchedCustomer.name, email: matchedCustomer.email }),
-          );
+          try {
+            window.localStorage.setItem(
+              "boc-active-customer",
+              JSON.stringify({ id: matchedCustomer.id, name: matchedCustomer.name, email: matchedCustomer.email }),
+            );
+          } catch {
+            /* quota full — resolveActiveCustomer() still resolves via hydrated directory */
+          }
           setSubmitted(true);
           return;
         }

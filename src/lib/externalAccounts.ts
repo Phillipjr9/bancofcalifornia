@@ -1,3 +1,4 @@
+import { resolveActiveCustomer } from "./activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 export type LinkedExternalAccountStatus = "Active" | "Pending Verification" | "Revoked";
@@ -24,20 +25,13 @@ export type LinkedExternalAccount = {
 export const EXTERNAL_ACCOUNTS_KEY = "boc-linked-external-accounts-v1";
 
 function readActiveCustomerMeta(): { customerId?: string; customerName?: string; customerEmail?: string } {
-  try {
-    const raw = window.localStorage.getItem("boc-active-customer");
-    if (raw) {
-      const parsed = JSON.parse(raw) as { id?: string; name?: string; email?: string };
-      if (parsed && (parsed.id || parsed.name || parsed.email)) {
-        return {
-          customerId: parsed.id ? String(parsed.id) : undefined,
-          customerName: parsed.name ? String(parsed.name) : undefined,
-          customerEmail: parsed.email ? String(parsed.email) : undefined,
-        };
-      }
-    }
-  } catch {
-    /* ignore */
+  const active = resolveActiveCustomer();
+  if (active.id || active.email || active.name !== "Account Holder") {
+    return {
+      customerId: active.id ? String(active.id) : undefined,
+      customerName: active.name ? String(active.name) : undefined,
+      customerEmail: active.email ? String(active.email) : undefined,
+    };
   }
   return {};
 }

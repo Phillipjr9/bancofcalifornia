@@ -48,6 +48,7 @@ import {
   clearDatabaseState,
   getCachedStateValue,
   hasHydrationAttempted,
+  hydrateFromDatabase,
   setCachedStateValue,
   syncKeyToDatabase,
 } from "../lib/dbSync";
@@ -1135,10 +1136,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const filteredTransactions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return adminTransactions.filter((t) => {
+    const parseTime = (dateStr: string): number => {
+      const iso = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr;
+      const ts = Date.parse(iso);
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+    const matched = adminTransactions.filter((t) => {
       if (ledgerAccountFilter !== "all" && t.accountId !== ledgerAccountFilter) return false;
       if (!q) return true;
       return `${t.merchant} ${t.category} ${t.method} ${t.reference} ${t.memo ?? ""} ${t.date}`.toLowerCase().includes(q);
+    });
+    return [...matched].sort((a, b) => {
+      if (a.status === "Pending" && b.status !== "Pending") return -1;
+      if (a.status !== "Pending" && b.status === "Pending") return 1;
+      const diff = parseTime(b.date) - parseTime(a.date);
+      return diff !== 0 ? diff : b.date.localeCompare(a.date);
     });
   }, [adminTransactions, query, ledgerAccountFilter]);
 
@@ -1250,11 +1262,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   /* ------------------------------ render ------------------------------ */
 
-  const handleAdminLogin = (e: React.FormEvent) => {
+  const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    if (!hasHydrationAttempted()) {
+      await hydrateFromDatabase();
+    }
+    const latestStaff = readDemoState("staff-v2", ADMIN_STAFF);
     const q = loginUser.trim().toLowerCase();
-    const matched = staff.find(
+    const matched = latestStaff.find(
       (s) =>
         (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
         s.password === loginPass,

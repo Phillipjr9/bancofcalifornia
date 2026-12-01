@@ -6,6 +6,7 @@ import {
   type CashFlowMonth,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { formatLedgerDateLabel } from "../../lib/activeCustomer";
 import {
   CheckCircleIcon,
   CloseIcon,
@@ -423,7 +424,7 @@ export function TransactionLedger({
     }
     const out: { label: string; items: TransactionItem[]; pending?: boolean }[] = [];
     if (pending.length) out.push({ label: "Pending transactions", items: pending, pending: true });
-    for (const [date, items] of byDate) out.push({ label: date, items });
+    for (const [date, items] of byDate) out.push({ label: formatLedgerDateLabel(date), items });
     return out;
   }, [pageItems]);
 
@@ -667,7 +668,7 @@ export function TransactionLedger({
                 {formatCurrency(selectedTx.amount, true)}
               </p>
               <p className="mt-1 text-[12px] font-semibold text-[#5b6770]">
-                {selectedTx.status} · {selectedTx.date}
+                {selectedTx.status} · {formatLedgerDateLabel(selectedTx.date)}
               </p>
             </div>
 
