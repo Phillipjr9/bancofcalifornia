@@ -72,9 +72,18 @@ export function TransferModal({
     getActiveLinkedExternalAccounts(),
   );
 
+  const validEndpointChoice = (choice: TransferEndpointChoice): boolean => {
+    if (isExternalChoice(choice)) {
+      return linkedExternalAccounts.some((ext) => `ext:${ext.id}` === choice);
+    }
+    return transferableDeposits.some((a) => a.id === choice);
+  };
+
   const defaultFrom: TransferEndpointChoice =
     modal?.kind === "transfer"
-      ? modal.defaultFrom ?? fallbackTransferFrom
+      ? modal.defaultFrom && validEndpointChoice(modal.defaultFrom)
+        ? modal.defaultFrom
+        : fallbackTransferFrom
       : modal?.kind === "zelle" || modal?.kind === "wire"
         ? modal.accountId
         : modal?.kind === "pay-liability"
@@ -89,7 +98,9 @@ export function TransferModal({
 
   const defaultTo: TransferEndpointChoice =
     modal?.kind === "transfer"
-      ? modal.defaultTo ?? fallbackTransferTo
+      ? modal.defaultTo && validEndpointChoice(modal.defaultTo) && modal.defaultTo !== defaultFrom
+        ? modal.defaultTo
+        : fallbackTransferTo
       : modal?.kind === "deposit"
         ? modal.accountId
         : modal?.kind === "pay-liability"
@@ -314,35 +325,42 @@ export function TransferModal({
       setPendingExternalFrom(null);
       setPendingExternalTo(null);
       const creditAcc = accounts.find((a) => a.id === "business-credit");
-      const bizChecking = accounts.find((a) => a.id === "business-checking");
+      const bizChecking =
+        accounts.find((a) => a.id === "business-checking") ??
+        accounts.find((a) => a.group === "business" && a.kind === "deposit") ??
+        accounts.find((a) => a.kind === "deposit" && a.id !== "cd");
+      if (!creditAcc || !bizChecking) {
+        setError("Both an active Commercial Line of Credit and an eligible deposit account are required.");
+        return;
+      }
       if (modal.mode === "draw") {
-        if (creditAcc && parsedAmount > creditAcc.available) {
+        if (parsedAmount > creditAcc.available) {
           setError(`Exceeds remaining available credit (${formatCurrency(creditAcc.available)}).`);
           return;
         }
         setPendingPayload({
-          fromId: "business-credit",
-          toId: "business-checking",
+          fromId: creditAcc.id,
+          toId: bizChecking.id,
           amount: parsedAmount,
-          memo: memo.trim() || "Working capital advance to Business Checking",
-          merchantLabel: "Credit Line Draw → Business Checking •••• 9340",
+          memo: memo.trim() || `Working capital advance to ${bizChecking.shortName}`,
+          merchantLabel: `Credit Line Draw → ${bizChecking.shortName} ${bizChecking.mask}`,
           method: "Credit Draw",
         });
       } else {
-        if (creditAcc && parsedAmount > creditAcc.balance) {
+        if (parsedAmount > creditAcc.balance) {
           setError(`Exceeds current principal drawn (${formatCurrency(creditAcc.balance)}).`);
           return;
         }
-        if (bizChecking && parsedAmount > bizChecking.available) {
-          setError(`Exceeds Business Checking available balance (${formatCurrency(bizChecking.available)}).`);
+        if (parsedAmount > bizChecking.available) {
+          setError(`Exceeds ${bizChecking.shortName} available balance (${formatCurrency(bizChecking.available)}).`);
           return;
         }
         setPendingPayload({
-          fromId: "business-checking",
-          toId: "business-credit",
+          fromId: bizChecking.id,
+          toId: creditAcc.id,
           amount: parsedAmount,
-          memo: memo.trim() || "Principal paydown from Business Checking",
-          merchantLabel: "Principal Payment to Commercial Credit Line •••• 2208",
+          memo: memo.trim() || `Principal paydown from ${bizChecking.shortName}`,
+          merchantLabel: `Principal Payment to ${creditAcc.shortName} ${creditAcc.mask}`,
           method: "Payment",
         });
       }
@@ -1152,30 +1170,35 @@ export function TransferModal({
               </div>
             )}
 
-            {modal.kind === "credit-draw" && (
-              <div className="rounded-sm bg-[#f4f7f9] p-3.5 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-[#5b6770]">
-                    {modal.mode === "draw" ? "Funding Source" : "Pay From"}
-                  </span>
-                  <span className="font-bold text-[#011a29]">
-                    {modal.mode === "draw"
-                      ? "Commercial Line of Credit •••• 2208"
-                      : "Business Advantage Checking •••• 9340"}
-                  </span>
+            {modal.kind === "credit-draw" && (() => {
+              const creditAcc = accounts.find((a) => a.id === "business-credit");
+              const bizDeposit =
+                accounts.find((a) => a.id === "business-checking") ??
+                accounts.find((a) => a.group === "business" && a.kind === "deposit") ??
+                accounts.find((a) => a.kind === "deposit" && a.id !== "cd");
+              const creditLabel = creditAcc ? `${creditAcc.name} ${creditAcc.mask}` : "Commercial Line of Credit";
+              const depositLabel = bizDeposit ? `${bizDeposit.name} ${bizDeposit.mask}` : "Operating Deposit Account";
+              return (
+                <div className="rounded-sm bg-[#f4f7f9] p-3.5 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#5b6770]">
+                      {modal.mode === "draw" ? "Funding Source" : "Pay From"}
+                    </span>
+                    <span className="font-bold text-[#011a29]">
+                      {modal.mode === "draw" ? creditLabel : depositLabel}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex justify-between">
+                    <span className="text-[#5b6770]">
+                      {modal.mode === "draw" ? "Deposit Into" : "Apply To"}
+                    </span>
+                    <span className="font-bold text-[#011a29]">
+                      {modal.mode === "draw" ? depositLabel : creditLabel}
+                    </span>
+                  </div>
                 </div>
-                <div className="mt-1.5 flex justify-between">
-                  <span className="text-[#5b6770]">
-                    {modal.mode === "draw" ? "Deposit Into" : "Apply To"}
-                  </span>
-                  <span className="font-bold text-[#011a29]">
-                    {modal.mode === "draw"
-                      ? "Business Advantage Checking •••• 9340"
-                      : "Commercial Line of Credit •••• 2208"}
-                  </span>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>

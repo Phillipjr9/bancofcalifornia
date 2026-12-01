@@ -50,7 +50,7 @@ import {
   type TransactionItem,
 } from "../data/dashboardData";
 import { dashboardHref, navigate, type AccountId, type DashboardSection } from "../lib/router";
-import { syncKeyToDatabase } from "../lib/dbSync";
+import { hasHydrationAttempted, syncKeyToDatabase } from "../lib/dbSync";
 import { getActiveLinkedExternalAccounts } from "../lib/externalAccounts";
 
 const NOTIFICATIONS = [
@@ -258,7 +258,9 @@ export function Dashboard({ section }: { section: DashboardSection }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+      if (hasHydrationAttempted() || accounts.length > 0 || localStorage.getItem(ACCOUNTS_KEY) !== null) {
+        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+      }
     } catch {
       /* storage unavailable */
     }
@@ -267,7 +269,9 @@ export function Dashboard({ section }: { section: DashboardSection }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(transactions));
+      if (hasHydrationAttempted() || transactions.length > 0 || localStorage.getItem(TRANSACTIONS_KEY) !== null) {
+        localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(transactions));
+      }
     } catch {
       /* storage unavailable */
     }
@@ -336,10 +340,14 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           return { ...acc, balance: nextPrincipal, available: (acc.originalPrincipal ?? acc.balance) - nextPrincipal };
         }
         if (payload.fromId === acc.id && acc.kind === "deposit") {
-          return { ...acc, balance: acc.balance - payload.amount, available: acc.available - payload.amount };
+          const nextBal = Math.round((acc.balance - payload.amount) * 100) / 100;
+          const nextAvail = Math.round((acc.available - payload.amount) * 100) / 100;
+          return { ...acc, balance: nextBal, available: nextAvail };
         }
         if (payload.toId === acc.id && acc.kind === "deposit") {
-          return { ...acc, balance: acc.balance + payload.amount, available: acc.available + payload.amount };
+          const nextBal = Math.round((acc.balance + payload.amount) * 100) / 100;
+          const nextAvail = Math.round((acc.available + payload.amount) * 100) / 100;
+          return { ...acc, balance: nextBal, available: nextAvail };
         }
         return acc;
       }),
@@ -380,6 +388,25 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const personalAccounts = accounts.filter((a) => a.group === "personal");
   const businessAccounts = accounts.filter((a) => a.group === "business");
   const getAccount = (id: AccountId) => accounts.find((a) => a.id === id) ?? accounts[0];
+  const hasAccount = (id: AccountId) => accounts.some((a) => a.id === id);
+  const primaryDepositId: AccountId =
+    accounts.find((a) => a.kind === "deposit" && a.id !== "cd")?.id ??
+    accounts.find((a) => a.kind === "deposit")?.id ??
+    accounts[0]?.id ??
+    "checking";
+  const primaryBusinessDepositId: AccountId =
+    accounts.find((a) => a.group === "business" && a.kind === "deposit" && a.id !== "cd")?.id ??
+    primaryDepositId;
+  const visibleNotifications = useMemo(
+    () =>
+      NOTIFICATIONS.filter((n) => {
+        if (n.target === "business-checking") {
+          return accounts.some((a) => a.id === "business-checking" || (a.group === "business" && a.kind === "deposit"));
+        }
+        return accounts.some((a) => a.id === n.target);
+      }),
+    [accounts],
+  );
   const getTransactions = (id: AccountId) => transactions.filter((t) => t.accountId === id);
   const transferableDeposits = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
 
@@ -783,36 +810,46 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                   setNotifOpen(opening);
                   setProfileOpen(false);
                   if (opening) {
-                    setReadNotifIds(NOTIFICATIONS.map((n) => n.id));
+                    setReadNotifIds(visibleNotifications.map((n) => n.id));
                   }
                 }}
-                aria-label={`Alerts, ${NOTIFICATIONS.filter((n) => !readNotifIds.includes(n.id)).length} unread`}
+                aria-label={`Alerts, ${visibleNotifications.filter((n) => !readNotifIds.includes(n.id)).length} unread`}
                 className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
               >
                 <BellRingIcon className="h-5 w-5" />
-                {NOTIFICATIONS.some((n) => !readNotifIds.includes(n.id)) && (
+                {visibleNotifications.some((n) => !readNotifIds.includes(n.id)) && (
                   <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#e2711d]" />
                 )}
               </button>
               {notifOpen && (
                 <div className="boc-pop absolute right-0 top-full mt-2 w-80 rounded-xl border border-[#e2e7ec] bg-white py-1 shadow-2xl">
                   <p className="border-b border-[#eef1f4] px-4 py-2.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#51606c]">
-                    Alerts ({NOTIFICATIONS.length})
+                    Alerts ({visibleNotifications.length})
                   </p>
-                  {NOTIFICATIONS.map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => selectSection(n.target)}
-                      className="block w-full px-4 py-3 text-left transition-colors hover:bg-[#f2f8fc]"
-                    >
-                      <span className="flex items-center gap-2">
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${n.urgent ? "bg-[#e2711d]" : "bg-[#007db6]"}`} />
-                        <span className="text-[12.5px] font-bold text-[#12242f]">{n.title}</span>
-                      </span>
-                      <span className="mt-0.5 block pl-4 text-[11px] text-[#7a8894]">{n.desc}</span>
-                    </button>
-                  ))}
+                  {visibleNotifications.length === 0 ? (
+                    <p className="px-4 py-4 text-[12px] text-[#7a8894]">No active alerts for your accounts.</p>
+                  ) : (
+                    visibleNotifications.map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() =>
+                          selectSection(
+                            n.target === "business-checking" && !hasAccount("business-checking")
+                              ? primaryBusinessDepositId
+                              : n.target,
+                          )
+                        }
+                        className="block w-full px-4 py-3 text-left transition-colors hover:bg-[#f2f8fc]"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${n.urgent ? "bg-[#e2711d]" : "bg-[#007db6]"}`} />
+                          <span className="text-[12.5px] font-bold text-[#12242f]">{n.title}</span>
+                        </span>
+                        <span className="mt-0.5 block pl-4 text-[11px] text-[#7a8894]">{n.desc}</span>
+                      </button>
+                    ))
+                  )}
                 </div>
               )}
             </div>
@@ -926,7 +963,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                   <div className="flex items-center gap-2 pl-2">
                     <button
                       type="button"
-                      onClick={() => setModal({ kind: "wire", accountId: "business-checking" })}
+                      onClick={() => setModal({ kind: "wire", accountId: activeAcc?.id ?? primaryBusinessDepositId })}
                       className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#0094d6]"
                     >
                       Initiate Wire
@@ -960,55 +997,112 @@ export function Dashboard({ section }: { section: DashboardSection }) {
             />
           )}
           {section === "checking" &&
+            (hasAccount("checking") ? (
+              (() => {
+                const checkingAccount = getAccount("checking");
+                return checkingAccount.group === "business" ? (
+                  <BusinessCheckingView
+                    account={checkingAccount}
+                    transactions={getTransactions("checking")}
+                    onOpenModal={setModal}
+                    onExecuteTransfer={executeTransfer}
+                  />
+                ) : (
+                  <PersonalCheckingView
+                    account={checkingAccount}
+                    transactions={getTransactions("checking")}
+                    onOpenModal={setModal}
+                  />
+                );
+              })()
+            ) : (
+              <OverviewView
+                accounts={accounts}
+                transactions={transactions}
+                onSelectAccount={selectSection}
+                onOpenModal={setModal}
+                onOpenMessages={() => setMessagesOpen(true)}
+              />
+            ))}
+          {section === "savings" &&
+            (hasAccount("savings") ? (
+              <PersonalSavingsView account={getAccount("savings")} transactions={getTransactions("savings")} onOpenModal={setModal} />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
+          {section === "cd" &&
+            (hasAccount("cd") ? (
+              <PersonalCdView account={getAccount("cd")} transactions={getTransactions("cd")} />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
+          {section === "mortgage" &&
+            (hasAccount("mortgage") ? (
+              <PersonalMortgageView account={getAccount("mortgage")} transactions={getTransactions("mortgage")} onOpenModal={setModal} />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
+          {section === "business-checking" &&
             (() => {
-              const checkingAccount = getAccount("checking");
-              return checkingAccount.group === "business" ? (
+              const bizCheckingAcc =
+                accounts.find((a) => a.id === "business-checking") ??
+                accounts.find((a) => a.id === "checking" && a.group === "business");
+              if (!bizCheckingAcc) {
+                return (
+                  <OverviewView
+                    accounts={accounts}
+                    transactions={transactions}
+                    onSelectAccount={selectSection}
+                    onOpenModal={setModal}
+                    onOpenMessages={() => setMessagesOpen(true)}
+                  />
+                );
+              }
+              return (
                 <BusinessCheckingView
-                  account={checkingAccount}
-                  transactions={getTransactions("checking")}
+                  account={bizCheckingAcc}
+                  transactions={getTransactions(bizCheckingAcc.id)}
                   onOpenModal={setModal}
                   onExecuteTransfer={executeTransfer}
                 />
-              ) : (
-                <PersonalCheckingView
-                  account={checkingAccount}
-                  transactions={getTransactions("checking")}
-                  onOpenModal={setModal}
-                />
               );
             })()}
-          {section === "savings" && (
-            <PersonalSavingsView account={getAccount("savings")} transactions={getTransactions("savings")} onOpenModal={setModal} />
-          )}
-          {section === "cd" && <PersonalCdView account={getAccount("cd")} transactions={getTransactions("cd")} />}
-          {section === "mortgage" && (
-            <PersonalMortgageView account={getAccount("mortgage")} transactions={getTransactions("mortgage")} onOpenModal={setModal} />
-          )}
-          {section === "business-checking" && (
-            <BusinessCheckingView
-              account={getAccount("business-checking")}
-              transactions={getTransactions("business-checking")}
-              onOpenModal={setModal}
-              onExecuteTransfer={executeTransfer}
-            />
-          )}
-          {section === "business-savings" && (
-            <BusinessSavingsView account={getAccount("business-savings")} transactions={getTransactions("business-savings")} onOpenModal={setModal} />
-          )}
-          {section === "business-card" && (
-            <BusinessCardView
-              account={getAccount("business-card")}
-              transactions={getTransactions("business-card")}
-              onOpenModal={setModal}
-              onExecuteTransfer={executeTransfer}
-            />
-          )}
-          {section === "business-credit" && (
-            <BusinessCreditView account={getAccount("business-credit")} transactions={getTransactions("business-credit")} onOpenModal={setModal} />
-          )}
+          {section === "business-savings" &&
+            (hasAccount("business-savings") ? (
+              <BusinessSavingsView account={getAccount("business-savings")} transactions={getTransactions("business-savings")} onOpenModal={setModal} />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
+          {section === "business-card" &&
+            (hasAccount("business-card") ? (
+              <BusinessCardView
+                account={getAccount("business-card")}
+                transactions={getTransactions("business-card")}
+                onOpenModal={setModal}
+                onExecuteTransfer={executeTransfer}
+              />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
+          {section === "business-credit" &&
+            (hasAccount("business-credit") ? (
+              <BusinessCreditView account={getAccount("business-credit")} transactions={getTransactions("business-credit")} onOpenModal={setModal} />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
           {String(section).startsWith("admin-") && (() => {
             const customAcc = accounts.find((a) => a.id === section);
-            if (!customAcc) return null;
+            if (!customAcc) {
+              return (
+                <OverviewView
+                  accounts={accounts}
+                  transactions={transactions}
+                  onSelectAccount={selectSection}
+                  onOpenModal={setModal}
+                  onOpenMessages={() => setMessagesOpen(true)}
+                />
+              );
+            }
             return customAcc.group === "business" ? (
               <BusinessCheckingView
                 account={customAcc}
@@ -1024,9 +1118,12 @@ export function Dashboard({ section }: { section: DashboardSection }) {
               />
             );
           })()}
-          {section === "commercial-loan" && (
-            <CommercialLoanView account={getAccount("commercial-loan")} transactions={getTransactions("commercial-loan")} onOpenModal={setModal} />
-          )}
+          {section === "commercial-loan" &&
+            (hasAccount("commercial-loan") ? (
+              <CommercialLoanView account={getAccount("commercial-loan")} transactions={getTransactions("commercial-loan")} onOpenModal={setModal} />
+            ) : (
+              <OverviewView accounts={accounts} transactions={transactions} onSelectAccount={selectSection} onOpenModal={setModal} onOpenMessages={() => setMessagesOpen(true)} />
+            ))}
           {section === "payments" && (
             <BillPayView accounts={accounts} transactions={transactions} onExecuteTransfer={executeTransfer} />
           )}

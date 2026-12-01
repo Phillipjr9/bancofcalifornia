@@ -119,19 +119,24 @@ function isCustomerRestricted(inputUserId: string): boolean {
   try {
     const raw = window.localStorage.getItem("banc-admin:customers-v2");
     if (!raw) return false;
-    const list = JSON.parse(raw) as { id?: string; name?: string; email?: string; status?: string }[];
+    const list = JSON.parse(raw) as {
+      id?: string;
+      name?: string;
+      email?: string;
+      username?: string;
+      status?: string;
+    }[];
     if (!Array.isArray(list)) return false;
     const q = inputUserId.trim().toLowerCase();
     const matched = list.find(
       (c) =>
         c.email?.toLowerCase() === q ||
+        c.username?.toLowerCase() === q ||
         c.id?.toLowerCase() === q ||
         c.name?.toLowerCase() === q ||
         (q === "m.solano" && c.name?.toLowerCase().includes("marina solano")),
     );
-    if (matched) return matched.status === "Restricted";
-    const marina = list.find((c) => c.name?.toLowerCase().includes("marina solano"));
-    return marina?.status === "Restricted";
+    return matched ? matched.status === "Restricted" : false;
   } catch {
     return false;
   }
@@ -154,7 +159,25 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
   useEffect(() => {
     if (!submitted) return;
-    const target = mode === "business" ? "#/dashboard/business-checking" : "#/dashboard";
+    let target = "#/dashboard";
+    if (mode === "business") {
+      try {
+        const raw = window.localStorage.getItem("boc-accounts-v2");
+        const list = raw ? (JSON.parse(raw) as { id?: string; group?: string; kind?: string }[]) : [];
+        const hasBizChecking = Array.isArray(list) && list.some((a) => a.id === "business-checking");
+        if (hasBizChecking) {
+          target = "#/dashboard/business-checking";
+        } else {
+          const firstBiz = Array.isArray(list)
+            ? list.find((a) => a.group === "business" && a.kind === "deposit") ??
+              list.find((a) => a.group === "business")
+            : undefined;
+          target = firstBiz?.id ? `#/dashboard/${firstBiz.id}` : "#/dashboard";
+        }
+      } catch {
+        target = "#/dashboard";
+      }
+    }
     const timer = window.setTimeout(() => {
       navigate(target);
     }, 950);

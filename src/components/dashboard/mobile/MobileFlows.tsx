@@ -702,14 +702,36 @@ export function MobileTransferScreen({
   };
 
   const totalEndpoints = transferable.length + linkedExternalAccounts.length;
-  const fromEndpoint = resolveEndpoint(fromChoice) ?? (transferable[0] ? { kind: "internal" as const, account: transferable[0] } : null);
+  const resolvedFromEndpoint = resolveEndpoint(fromChoice);
+  const fromEndpoint =
+    resolvedFromEndpoint ??
+    (transferable[0] ? { kind: "internal" as const, account: transferable[0] } : null);
+  const effectiveFromChoice: MobileTransferChoice =
+    resolvedFromEndpoint
+      ? fromChoice
+      : fromEndpoint?.kind === "internal"
+        ? fromEndpoint.account.id
+        : fromChoice;
+
+  const resolvedToEndpoint = resolveEndpoint(toChoice);
   const toEndpoint =
-    resolveEndpoint(toChoice) ??
-    (transferable[1]
-      ? { kind: "internal" as const, account: transferable[1] }
+    resolvedToEndpoint ??
+    (transferable.find((a) => a.id !== effectiveFromChoice)
+      ? {
+          kind: "internal" as const,
+          account: transferable.find((a) => a.id !== effectiveFromChoice)!,
+        }
       : linkedExternalAccounts[0]
         ? { kind: "external" as const, account: linkedExternalAccounts[0] }
         : fromEndpoint);
+  const effectiveToChoice: MobileTransferChoice =
+    resolvedToEndpoint
+      ? toChoice
+      : toEndpoint?.kind === "external"
+        ? `ext:${toEndpoint.account.id}`
+        : toEndpoint?.kind === "internal"
+          ? toEndpoint.account.id
+          : toChoice;
 
   if (transferable.length === 0 || totalEndpoints < 2 || !fromEndpoint || !toEndpoint) {
     return (
@@ -770,7 +792,7 @@ export function MobileTransferScreen({
   const exceedsBalance =
     fromEndpoint.kind === "internal" && !Number.isNaN(parsed) && parsed > fromEndpoint.account.available;
   const ready =
-    fromChoice !== toChoice &&
+    effectiveFromChoice !== effectiveToChoice &&
     !bothExternal &&
     !Number.isNaN(parsed) &&
     parsed > 0 &&
@@ -1115,7 +1137,7 @@ export function MobileTransferScreen({
             <Row label="Transfer From">
               <div className="text-right">
                 <select
-                  value={fromChoice}
+                  value={effectiveFromChoice}
                   onChange={(e) => setFromChoice(e.target.value as MobileTransferChoice)}
                   className="max-w-[210px] appearance-none truncate bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
                 >
@@ -1147,7 +1169,7 @@ export function MobileTransferScreen({
             <Row label="Transfer To">
               <div className="text-right">
                 <select
-                  value={toChoice}
+                  value={effectiveToChoice}
                   onChange={(e) => setToChoice(e.target.value as MobileTransferChoice)}
                   className="max-w-[210px] appearance-none truncate bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
                 >
@@ -1242,12 +1264,12 @@ export function MobileTransferScreen({
             )}
           </div>
           <div className="min-h-[160px] bg-[#f4f5f7] px-4 pt-3">
-            {fromChoice === toChoice && (
+            {effectiveFromChoice === effectiveToChoice && (
               <p className="text-[12.5px] font-semibold text-[#b3261e]">
                 Please select two different accounts for your transfer.
               </p>
             )}
-            {bothExternal && fromChoice !== toChoice && (
+            {bothExternal && effectiveFromChoice !== effectiveToChoice && (
               <p className="text-[12.5px] font-semibold text-[#b3261e]">
                 Choose at least one Banc of California account for this transfer.
               </p>

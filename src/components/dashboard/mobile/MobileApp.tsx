@@ -80,16 +80,30 @@ export function MobileApp({
     if (section === "overview") {
       setScreen("home");
     } else if (section === "business-card") {
-      setScreen("corp");
+      if (accounts.some((a) => a.id === "business-card")) {
+        setScreen("corp");
+      } else {
+        setScreen("home");
+      }
     } else if (section === "payments") {
       setScreen("payment");
     } else if (section === "settings") {
       setScreen("settings");
-    } else {
+    } else if (accounts.some((a) => a.id === section)) {
       setSelectedId(section);
       setScreen("account");
+    } else if (section === "business-checking") {
+      const bizFallback = accounts.find((a) => a.group === "business" && a.kind === "deposit");
+      if (bizFallback) {
+        setSelectedId(bizFallback.id);
+        setScreen("account");
+      } else {
+        setScreen("home");
+      }
+    } else {
+      setScreen("home");
     }
-  }, [section]);
+  }, [section, accounts]);
 
   // Preserve preferred order for standard IDs, and include all admin-provisioned accounts
   const preferredOrder = [
@@ -182,7 +196,7 @@ export function MobileApp({
                 onOpenModal={onOpenModal}
               />
             )}
-            {screen === "account" && (
+            {screen === "account" && selected && (
               <AccountScreen
                 account={selected}
                 transactions={transactions.filter((t) => t.accountId === selected.id)}

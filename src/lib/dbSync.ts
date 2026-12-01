@@ -2,6 +2,10 @@ const SYNC_TIMEOUT_MS = 400;
 const pendingTimers = new Map<string, number>();
 let hydrationAttempted = false;
 
+export function hasHydrationAttempted(): boolean {
+  return hydrationAttempted;
+}
+
 function getStateApiUrl(): string | null {
   if (!import.meta.env.DEV) return "/api/state";
 

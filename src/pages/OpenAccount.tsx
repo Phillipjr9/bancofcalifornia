@@ -157,11 +157,17 @@ export function OpenAccount() {
 
         // Register the new applicant so they appear in Admin Console & can sign in
         const fullName = `${fields.firstName.trim()} ${fields.lastName.trim()}`.trim();
+        const ownerName = isBusiness && fields.businessName.trim() ? fields.businessName.trim() : fullName;
         const rawCust = localStorage.getItem("banc-admin:customers-v2");
-        const existing = rawCust ? (JSON.parse(rawCust) as unknown[]) : [];
+        const existing = rawCust ? (JSON.parse(rawCust) as { id?: string }[]) : [];
+        const maxNumericId = (Array.isArray(existing) ? existing : []).reduce((max, c) => {
+          const match = typeof c?.id === "string" ? /^CUS-(\d+)$/.exec(c.id) : null;
+          const num = match ? Number.parseInt(match[1], 10) : 0;
+          return num > max ? num : max;
+        }, 1000);
         const newRecord = {
-          id: `CUS-${1000 + existing.length + 1}`,
-          name: isBusiness && fields.businessName.trim() ? fields.businessName.trim() : fullName,
+          id: `CUS-${maxNumericId + 1}`,
+          name: ownerName,
           segment: isBusiness ? "Business" : "Personal",
           email: fields.email.trim(),
           username: fields.email.trim().split("@")[0],
@@ -181,6 +187,39 @@ export function OpenAccount() {
           JSON.stringify({ id: newRecord.id, name: newRecord.name, email: newRecord.email }),
         );
         syncKeyToDatabase("banc-admin:customers-v2", updatedCustomers);
+
+        // Provision the applied account in boc-accounts-v2 if not already present so the dashboard opens directly
+        const targetId = sectionByProduct[product] ?? "checking";
+        const rawAccts = localStorage.getItem("boc-accounts-v2");
+        const existingAccts = rawAccts ? (JSON.parse(rawAccts) as { id?: string }[]) : [];
+        if (!Array.isArray(existingAccts) || !existingAccts.some((a) => a.id === targetId)) {
+          const isCreditProduct = product === "business-lending";
+          const newAccountRecord = {
+            id: targetId,
+            group: isBusiness ? "business" : "personal",
+            kind: isCreditProduct ? "credit" : "deposit",
+            name: selected.name,
+            shortName: selected.name,
+            subtitle: `${ownerName} · Banc of California`,
+            mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
+            fullAccountNumber: `4028${Math.floor(100000 + Math.random() * 900000)}`,
+            routingNumber: "122238200",
+            balance: 0,
+            available: isCreditProduct ? 50000 : 0,
+            creditLimit: isCreditProduct ? 50000 : undefined,
+            apy: product === "personal-savings" ? 3.85 : undefined,
+            apr: isCreditProduct ? 7.25 : undefined,
+            status: "Active",
+            entityName: ownerName,
+            openedDate: new Date().toISOString().slice(0, 10),
+            monthlyFee: product === "business-checking" ? "$15.00 / mo" : "$0.00 / mo",
+          };
+          const updatedAccts = Array.isArray(existingAccts)
+            ? [...existingAccts, newAccountRecord]
+            : [newAccountRecord];
+          localStorage.setItem("boc-accounts-v2", JSON.stringify(updatedAccts));
+          syncKeyToDatabase("boc-accounts-v2", updatedAccts);
+        }
       } catch {
         /* storage unavailable */
       }

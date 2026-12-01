@@ -36,7 +36,7 @@ export function PersonalCheckingView({
   const [travelNotice, setTravelNotice] = useState(false);
   const [dailyLimit, setDailyLimit] = useState(2500);
 
-  const pendingTransactions = transactions.filter((t) => t.accountId === "checking" && t.status === "Pending");
+  const pendingTransactions = transactions.filter((t) => t.accountId === account.id && t.status === "Pending");
   const pendingTotal = pendingTransactions.reduce((sum, t) => sum + t.amount, 0);
 
   return (
@@ -54,7 +54,7 @@ export function PersonalCheckingView({
           <>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "transfer", defaultFrom: "checking", defaultTo: "savings" })}
+              onClick={() => onOpenModal({ kind: "transfer", defaultFrom: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
             >
               <TransferIcon className="h-4 w-4" />
@@ -62,7 +62,7 @@ export function PersonalCheckingView({
             </button>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "zelle", accountId: "checking" })}
+              onClick={() => onOpenModal({ kind: "zelle", accountId: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full border border-[#cdd7de] bg-white px-5 py-2.5 text-[12px] font-bold text-[#12242f] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
             >
               <ZapBoltIcon className="h-4 w-4 text-[#fcb900]" />
@@ -70,7 +70,7 @@ export function PersonalCheckingView({
             </button>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "deposit", accountId: "checking" })}
+              onClick={() => onOpenModal({ kind: "deposit", accountId: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full border border-[#cdd7de] bg-white px-5 py-2.5 text-[12px] font-bold text-[#12242f] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
             >
               <UploadIcon className="h-4 w-4 text-[#007db6]" />

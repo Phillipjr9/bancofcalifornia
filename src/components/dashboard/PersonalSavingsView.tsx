@@ -337,7 +337,7 @@ export function PersonalSavingsView({
           <div className="flex items-start gap-3 rounded-sm border border-[#d6e9f2] bg-[#eef7fb] p-4 text-[11px] text-[#2c5266]">
             <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#007db6]" />
             <span>
-              *APY is provided for account planning. Balances up to $250,000 per depositor are
+              *APY is provided for account planning. Balances up to $250,000 per depositor are insured by the FDIC.
             </span>
           </div>
         </div>

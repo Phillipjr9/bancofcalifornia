@@ -162,6 +162,10 @@ export function OverviewView({
       accounts: accounts.filter((a) => a.id === "cd"),
     },
     {
+      title: "Credit & Cards",
+      accounts: accounts.filter((a) => a.group === "personal" && a.kind === "credit"),
+    },
+    {
       title: "Loans",
       accounts: accounts.filter((a) => a.group === "personal" && a.kind === "loan"),
     },
@@ -170,22 +174,47 @@ export function OverviewView({
       pictogram: "/real/Business-Banking-Header-Pictogram.svg",
       total: businessDeposits,
       totalLabel: "Total available",
-      badge: "4 items need review",
+      badge: accounts.some((a) => a.group === "business" && a.kind === "deposit")
+        ? "4 items need review"
+        : undefined,
       accounts: accounts.filter((a) => a.group === "business"),
     },
   ].filter((g) => g.accounts.length > 0);
 
   const suggestedCardBalance = byId("business-card")?.balance ?? 0;
+  const primaryDepositAccount =
+    accounts.find((a) => a.kind === "deposit" && a.id !== "cd") ??
+    accounts.find((a) => a.kind === "deposit") ??
+    accounts[0];
+  const businessCheckingTarget =
+    accounts.find((a) => a.id === "business-checking") ??
+    accounts.find((a) => a.group === "business" && a.kind === "deposit");
 
   const quickActions = [
     { label: "Transfer", icon: TransferIcon, onClick: () => onOpenModal({ kind: "transfer" }) },
     {
       label: "Pay a bill",
       icon: SendIcon,
-      onClick: () => onOpenModal({ kind: "pay-liability", targetId: "business-card", fromId: "business-checking", suggestedAmount: suggestedCardBalance }),
+      onClick: () =>
+        byId("business-card") && byId("business-checking")
+          ? onOpenModal({
+              kind: "pay-liability",
+              targetId: "business-card",
+              fromId: "business-checking",
+              suggestedAmount: suggestedCardBalance,
+            })
+          : onSelectAccount("payments"),
     },
-    { label: "Deposit a check", icon: UploadIcon, onClick: () => onOpenModal({ kind: "deposit", accountId: "checking" }) },
-    { label: "Send with Zelle®", icon: ZapBoltIcon, onClick: () => onOpenModal({ kind: "zelle", accountId: "checking" }) },
+    {
+      label: "Deposit a check",
+      icon: UploadIcon,
+      onClick: () => onOpenModal({ kind: "deposit", accountId: primaryDepositAccount?.id ?? "checking" }),
+    },
+    {
+      label: "Send with Zelle®",
+      icon: ZapBoltIcon,
+      onClick: () => onOpenModal({ kind: "zelle", accountId: primaryDepositAccount?.id ?? "checking" }),
+    },
     { label: "Messages", icon: ChatIcon, onClick: onOpenMessages },
   ];
 
@@ -265,21 +294,23 @@ export function OverviewView({
       </div>
 
       {/* Treasury alert */}
-      <button
-        type="button"
-        onClick={() => onSelectAccount("business-checking")}
-        className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3ddb0] bg-[#fff9ec] px-5 py-3.5 text-left transition-colors hover:border-[#e0a400]"
-      >
-        <span className="flex items-center gap-3 text-[13px] text-[#12242f]">
-          <AlertTriangleIcon className="h-5 w-5 shrink-0 text-[#d98e00]" />
-          <span>
-            <strong className="font-bold">Business Checking:</strong> 2 Positive Pay exceptions and 2 wire approvals need your review before the 2:00 PM PT cutoff.
+      {businessCheckingTarget && (
+        <button
+          type="button"
+          onClick={() => onSelectAccount(businessCheckingTarget.id)}
+          className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3ddb0] bg-[#fff9ec] px-5 py-3.5 text-left transition-colors hover:border-[#e0a400]"
+        >
+          <span className="flex items-center gap-3 text-[13px] text-[#12242f]">
+            <AlertTriangleIcon className="h-5 w-5 shrink-0 text-[#d98e00]" />
+            <span>
+              <strong className="font-bold">{businessCheckingTarget.shortName}:</strong> 2 Positive Pay exceptions and 2 wire approvals need your review before the 2:00 PM PT cutoff.
+            </span>
           </span>
-        </span>
-        <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6]">
-          Review now <ArrowRight className="h-4 w-4" />
-        </span>
-      </button>
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6]">
+            Review now <ArrowRight className="h-4 w-4" />
+          </span>
+        </button>
+      )}
 
       <div className="flex justify-end">
         <button

@@ -44,7 +44,7 @@ import {
   type AuditEntry,
 } from "../data/adminData";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
-import { clearDatabaseState, syncKeyToDatabase } from "../lib/dbSync";
+import { clearDatabaseState, hasHydrationAttempted, syncKeyToDatabase } from "../lib/dbSync";
 import {
   addLinkedExternalAccount,
   EXTERNAL_ACCOUNTS_KEY,
@@ -149,7 +149,13 @@ function readSharedState<T>(key: string, fallback: T): T {
 
 function writeSharedState<T>(key: string, value: T) {
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    if (
+      hasHydrationAttempted() ||
+      (Array.isArray(value) ? value.length > 0 : Boolean(value)) ||
+      window.localStorage.getItem(key) !== null
+    ) {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    }
   } catch {
     // State remains available for the current session even if storage is unavailable.
   }
@@ -166,12 +172,19 @@ function readDemoState<T>(key: string, fallback: T): T {
 }
 
 function writeDemoState<T>(key: string, value: T) {
+  const storageKey = `banc-admin:${key}`;
   try {
-    window.localStorage.setItem(`banc-admin:${key}`, JSON.stringify(value));
+    if (
+      hasHydrationAttempted() ||
+      (Array.isArray(value) ? value.length > 0 : true) ||
+      window.localStorage.getItem(storageKey) !== null
+    ) {
+      window.localStorage.setItem(storageKey, JSON.stringify(value));
+    }
   } catch {
     // State remains available for the current session even if storage is unavailable.
   }
-  syncKeyToDatabase(`banc-admin:${key}`, value);
+  syncKeyToDatabase(storageKey, value);
 }
 
 export function AdminConsole({ section }: { section: AdminSection }) {
@@ -927,8 +940,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
           a.id === editingTx.accountId
             ? {
                 ...a,
-                balance: Math.max(0, Math.round((a.balance + delta) * 100) / 100),
-                available: Math.max(0, Math.round((a.available + delta) * 100) / 100),
+                balance: Math.round((a.balance + delta) * 100) / 100,
+                available: Math.round((a.available + delta) * 100) / 100,
               }
             : a,
         ),
