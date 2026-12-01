@@ -940,9 +940,24 @@ export function Dashboard({ section }: { section: DashboardSection }) {
               onOpenMessages={() => setMessagesOpen(true)}
             />
           )}
-          {section === "checking" && (
-            <PersonalCheckingView account={getAccount("checking")} transactions={getTransactions("checking")} onOpenModal={setModal} />
-          )}
+          {section === "checking" &&
+            (() => {
+              const checkingAccount = getAccount("checking");
+              return checkingAccount.group === "business" ? (
+                <BusinessCheckingView
+                  account={checkingAccount}
+                  transactions={getTransactions("checking")}
+                  onOpenModal={setModal}
+                  onExecuteTransfer={executeTransfer}
+                />
+              ) : (
+                <PersonalCheckingView
+                  account={checkingAccount}
+                  transactions={getTransactions("checking")}
+                  onOpenModal={setModal}
+                />
+              );
+            })()}
           {section === "savings" && (
             <PersonalSavingsView account={getAccount("savings")} transactions={getTransactions("savings")} onOpenModal={setModal} />
           )}

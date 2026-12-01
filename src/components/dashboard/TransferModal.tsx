@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { formatCurrency, type AccountRecord } from "../../data/dashboardData";
 import type { AccountId } from "../../lib/router";
+import {
+  hasTransferPinForActiveCustomer,
+  setInitialTransferPinForActiveCustomer,
+  verifyTransferPinForActiveCustomer,
+} from "../../lib/transferPin";
 import { CloseIcon, InfoIcon } from "../icons";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionAnimations";
 
@@ -87,9 +92,14 @@ export function TransferModal({
   const [confirmAccountNumber, setConfirmAccountNumber] = useState("");
   const [checkNum, setCheckNum] = useState("");
   const [memo, setMemo] = useState("");
+  const [transferPin, setTransferPin] = useState("");
+  const [setupPin, setSetupPin] = useState("");
+  const [confirmSetupPin, setConfirmSetupPin] = useState("");
+  const [setupPinField, setSetupPinField] = useState<"new" | "confirm">("new");
+  const [pinLoading, setPinLoading] = useState(false);
   const [error, setError] = useState("");
   const [doneRef, setDoneRef] = useState<string | null>(null);
-  const [stage, setStage] = useState<"form" | "confirm" | "processing" | "done">("form");
+  const [stage, setStage] = useState<"form" | "confirm" | "pin" | "pin-setup" | "processing" | "done">("form");
   const [pendingPayload, setPendingPayload] = useState<TransferPayload | null>(null);
 
   if (!modal) return null;
@@ -242,6 +252,8 @@ export function TransferModal({
       });
     }
 
+    setTransferPin("");
+    setPinLoading(false);
     setStage("confirm");
   };
 
@@ -275,15 +287,121 @@ export function TransferModal({
           ? "Availability follows the bank's funds availability policy."
           : "Posts immediately to your account ledger.";
 
-  const confirmExecute = () => {
-    if (!pendingPayload) return;
-    const payload = pendingPayload;
+  const runTransaction = (payload: TransferPayload) => {
+    setError("");
     setStage("processing");
     window.setTimeout(() => {
       onExecute(payload);
       setDoneRef(`BOC-${Math.floor(100000 + Math.random() * 900000)}`);
       setStage("done");
     }, 1950);
+  };
+
+  const continueFromReview = () => {
+    if (!pendingPayload) return;
+    if (pendingPayload.fromId === "external") {
+      runTransaction(pendingPayload);
+      return;
+    }
+    setError("");
+    setTransferPin("");
+    if (hasTransferPinForActiveCustomer()) {
+      setStage("pin");
+      return;
+    }
+    setSetupPin("");
+    setConfirmSetupPin("");
+    setSetupPinField("new");
+    setStage("pin-setup");
+  };
+
+  const confirmExecuteWithPin = () => {
+    if (!pendingPayload) return;
+    if (!/^\d{4}$/.test(transferPin.trim())) {
+      setError("Enter your 4 digit transfer PIN to continue.");
+      return;
+    }
+
+    setError("");
+    setPinLoading(true);
+    window.setTimeout(() => {
+      if (!verifyTransferPinForActiveCustomer(transferPin)) {
+        setPinLoading(false);
+        setError("Transfer PIN is incorrect.");
+        return;
+      }
+      setPinLoading(false);
+      runTransaction(pendingPayload);
+    }, 700);
+  };
+
+  const pinDigitCount = transferPin.length;
+  const appendPinDigit = (digit: string) => {
+    setError("");
+    setTransferPin((prev) => (prev.length >= 4 ? prev : `${prev}${digit}`));
+  };
+  const removePinDigit = () => {
+    setError("");
+    setTransferPin((prev) => prev.slice(0, -1));
+  };
+  const clearPin = () => {
+    setError("");
+    setTransferPin("");
+  };
+
+  const setupPinDigitCount = setupPin.length;
+  const confirmSetupPinDigitCount = confirmSetupPin.length;
+  const appendSetupPinDigit = (digit: string) => {
+    setError("");
+    if (setupPinField === "new") {
+      setSetupPin((prev) => (prev.length >= 4 ? prev : `${prev}${digit}`));
+      return;
+    }
+    setConfirmSetupPin((prev) => (prev.length >= 4 ? prev : `${prev}${digit}`));
+  };
+  const removeSetupPinDigit = () => {
+    setError("");
+    if (setupPinField === "new") {
+      setSetupPin((prev) => prev.slice(0, -1));
+      return;
+    }
+    setConfirmSetupPin((prev) => prev.slice(0, -1));
+  };
+  const clearSetupPin = () => {
+    setError("");
+    if (setupPinField === "new") {
+      setSetupPin("");
+      return;
+    }
+    setConfirmSetupPin("");
+  };
+  const confirmInitialPinAndExecute = () => {
+    if (!pendingPayload) return;
+    if (!/^\d{4}$/.test(setupPin.trim())) {
+      setError("Set a 4 digit transfer PIN.");
+      return;
+    }
+    if (!/^\d{4}$/.test(confirmSetupPin.trim())) {
+      setError("Confirm your 4 digit transfer PIN.");
+      return;
+    }
+    if (setupPin !== confirmSetupPin) {
+      setError("PIN and confirmation do not match.");
+      return;
+    }
+
+    setError("");
+    setPinLoading(true);
+    window.setTimeout(() => {
+      const result = setInitialTransferPinForActiveCustomer(setupPin);
+      if (!result.ok) {
+        setPinLoading(false);
+        setError(result.error || "Unable to save transfer PIN.");
+        return;
+      }
+      setPinLoading(false);
+      runTransaction(pendingPayload);
+    }, 700);
   };
 
   const targetAccount =
@@ -461,16 +579,230 @@ export function TransferModal({
               </button>
               <button
                 type="button"
-                onClick={confirmExecute}
+                onClick={continueFromReview}
                 className="press rounded-full bg-[#007db6] py-3 text-xs font-bold text-white shadow-[0_8px_20px_-8px_rgba(0,125,182,0.7)] hover:bg-[#00608c]"
               >
-                {confirmVerb} · {formatCurrency(pendingPayload.amount)}
+                {pendingPayload.fromId === "external"
+                  ? `${confirmVerb} · ${formatCurrency(pendingPayload.amount)}`
+                  : `Continue to PIN · ${formatCurrency(pendingPayload.amount)}`}
               </button>
             </div>
             <button
               type="button"
               onClick={onClose}
               className="mt-2.5 w-full py-1 text-[11.5px] font-bold text-[#7a8894] transition-colors hover:text-[#b3261e]"
+            >
+              Cancel transaction
+            </button>
+          </div>
+        ) : stage === "pin" && pendingPayload ? (
+          <div className="anim-stage mt-6">
+            <div className="rounded-xl border border-[#d6e0e7] bg-[#f7fafc] p-4 text-center">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                Transfer Security
+              </p>
+              <h3 className="mt-1 font-display text-lg font-black text-[#011a29]">Enter Transfer PIN</h3>
+              <p className="mt-1 text-[11px] text-[#5b6770]">
+                Step 2 of 2: authorize {formatCurrency(pendingPayload.amount)}
+              </p>
+
+              <div className="mt-4 flex justify-center gap-2">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <span
+                    key={`pin-slot-${idx}`}
+                    className={`inline-flex h-10 w-9 items-center justify-center rounded-md border text-lg font-bold ${
+                      idx < pinDigitCount
+                        ? "border-[#007db6] bg-white text-[#011a29]"
+                        : "border-[#c9d4dc] bg-white text-[#9aa7b0]"
+                    }`}
+                  >
+                    {idx < pinDigitCount ? "*" : "-"}
+                  </span>
+                ))}
+              </div>
+
+              <p className="mt-2 text-[10.5px] text-[#5b6770]">
+                Enter your saved 4 digit transfer PIN.
+              </p>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2.5">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  onClick={() => appendPinDigit(digit)}
+                  className="rounded-lg border border-[#d3dce2] bg-white py-3 font-mono text-base font-extrabold text-[#011a29] transition-colors hover:border-[#007db6] hover:bg-[#eef7fb]"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={clearPin}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#5b6770] transition-colors hover:border-[#b3261e] hover:text-[#b3261e]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => appendPinDigit("0")}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 font-mono text-base font-extrabold text-[#011a29] transition-colors hover:border-[#007db6] hover:bg-[#eef7fb]"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                onClick={removePinDigit}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#5b6770] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Delete
+              </button>
+            </div>
+
+            {error && (
+              <p className="mt-3 rounded-sm bg-[#fdecec] px-3 py-2 text-xs font-bold text-[#b3261e]">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-5 grid grid-cols-[1fr_1.6fr] gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStage("confirm")}
+                disabled={pinLoading}
+                className="rounded-full border border-[#cdd7de] py-3 text-xs font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                ← Back to review
+              </button>
+              <button
+                type="button"
+                onClick={confirmExecuteWithPin}
+                disabled={pinLoading}
+                className="press rounded-full bg-[#007db6] py-3 text-xs font-bold text-white shadow-[0_8px_20px_-8px_rgba(0,125,182,0.7)] hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {pinLoading
+                  ? "Verifying PIN..."
+                  : `${confirmVerb} · ${formatCurrency(pendingPayload.amount)}`}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={pinLoading}
+              className="mt-2.5 w-full py-1 text-[11.5px] font-bold text-[#7a8894] transition-colors hover:text-[#b3261e] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Cancel transaction
+            </button>
+          </div>
+        ) : stage === "pin-setup" && pendingPayload ? (
+          <div className="anim-stage mt-6">
+            <div className="rounded-xl border border-[#d6e0e7] bg-[#f7fafc] p-4 text-center">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                Transfer Security Setup
+              </p>
+              <h3 className="mt-1 font-display text-lg font-black text-[#011a29]">Create Your Transfer PIN</h3>
+              <p className="mt-1 text-[11px] text-[#5b6770]">
+                First transfer only: create a 4 digit PIN for future approvals.
+              </p>
+
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setSetupPinField("new")}
+                  className={`rounded-lg border p-3 text-left ${
+                    setupPinField === "new"
+                      ? "border-[#007db6] bg-white"
+                      : "border-[#c9d4dc] bg-white"
+                  }`}
+                >
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#5b6770]">Set PIN</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#011a29]">{"*".repeat(setupPinDigitCount).padEnd(4, "-")}</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSetupPinField("confirm")}
+                  className={`rounded-lg border p-3 text-left ${
+                    setupPinField === "confirm"
+                      ? "border-[#007db6] bg-white"
+                      : "border-[#c9d4dc] bg-white"
+                  }`}
+                >
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#5b6770]">Confirm PIN</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#011a29]">{"*".repeat(confirmSetupPinDigitCount).padEnd(4, "-")}</p>
+                </button>
+              </div>
+
+              <p className="mt-2 text-[10.5px] text-[#5b6770]">
+                Active field: {setupPinField === "new" ? "Set PIN" : "Confirm PIN"}
+              </p>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2.5">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  onClick={() => appendSetupPinDigit(digit)}
+                  className="rounded-lg border border-[#d3dce2] bg-white py-3 font-mono text-base font-extrabold text-[#011a29] transition-colors hover:border-[#007db6] hover:bg-[#eef7fb]"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={clearSetupPin}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#5b6770] transition-colors hover:border-[#b3261e] hover:text-[#b3261e]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => appendSetupPinDigit("0")}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 font-mono text-base font-extrabold text-[#011a29] transition-colors hover:border-[#007db6] hover:bg-[#eef7fb]"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                onClick={removeSetupPinDigit}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#5b6770] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Delete
+              </button>
+            </div>
+
+            {error && (
+              <p className="mt-3 rounded-sm bg-[#fdecec] px-3 py-2 text-xs font-bold text-[#b3261e]">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-5 grid grid-cols-[1fr_1.6fr] gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStage("confirm")}
+                disabled={pinLoading}
+                className="rounded-full border border-[#cdd7de] py-3 text-xs font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                ← Back to review
+              </button>
+              <button
+                type="button"
+                onClick={confirmInitialPinAndExecute}
+                disabled={pinLoading}
+                className="press rounded-full bg-[#007db6] py-3 text-xs font-bold text-white shadow-[0_8px_20px_-8px_rgba(0,125,182,0.7)] hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {pinLoading
+                  ? "Saving PIN..."
+                  : `${confirmVerb} · ${formatCurrency(pendingPayload.amount)}`}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={pinLoading}
+              className="mt-2.5 w-full py-1 text-[11.5px] font-bold text-[#7a8894] transition-colors hover:text-[#b3261e] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Cancel transaction
             </button>

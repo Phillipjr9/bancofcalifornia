@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { formatCurrency } from "../../data/dashboardData";
 import { syncKeyToDatabase } from "../../lib/dbSync";
+import { updateTransferPinForActiveCustomer } from "../../lib/transferPin";
 import { CheckCircleIcon, LockKeyIcon, ShieldIcon } from "../icons";
 import { BellRingIcon, LandmarkIcon, SettingsGearIcon } from "./DashboardIcons";
 
@@ -77,6 +78,11 @@ export function SecuritySettingsView() {
   const [largeDebitAlert, setLargeDebitAlert] = useState(stored.largeDebitAlert !== false);
   const [posPayAlert, setPosPayAlert] = useState(stored.posPayAlert !== false);
   const [saved, setSaved] = useState(false);
+  const [currentTransferPin, setCurrentTransferPin] = useState("");
+  const [nextTransferPin, setNextTransferPin] = useState("");
+  const [confirmTransferPin, setConfirmTransferPin] = useState("");
+  const [transferPinError, setTransferPinError] = useState("");
+  const [transferPinSaved, setTransferPinSaved] = useState(false);
 
   const saveProfile = () => {
     const nextName = profileName.trim();
@@ -157,6 +163,36 @@ export function SecuritySettingsView() {
     }
     setSaved(true);
     setTimeout(() => setSaved(false), 2400);
+  };
+
+  const changeTransferPin = () => {
+    setTransferPinError("");
+    setTransferPinSaved(false);
+
+    if (!currentTransferPin.trim()) {
+      setTransferPinError("Enter your current transfer PIN.");
+      return;
+    }
+    if (!/^\d{4}$/.test(nextTransferPin.trim())) {
+      setTransferPinError("New transfer PIN must be exactly 4 digits.");
+      return;
+    }
+    if (nextTransferPin !== confirmTransferPin) {
+      setTransferPinError("New transfer PIN and confirmation do not match.");
+      return;
+    }
+
+    const result = updateTransferPinForActiveCustomer(currentTransferPin, nextTransferPin);
+    if (!result.ok) {
+      setTransferPinError(result.error || "Unable to update transfer PIN.");
+      return;
+    }
+
+    setCurrentTransferPin("");
+    setNextTransferPin("");
+    setConfirmTransferPin("");
+    setTransferPinSaved(true);
+    setTimeout(() => setTransferPinSaved(false), 2400);
   };
 
   return (
@@ -338,6 +374,65 @@ export function SecuritySettingsView() {
                 <p className="mt-1 text-[10.5px] text-[#5b6770]">
                   Any business wire above {formatCurrency(wireThreshold)} enters the Dual-Control queue.
                 </p>
+              </div>
+
+              <div className="rounded-sm border border-[#d6e0e7] bg-[#f7fafc] p-4">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#007db6]">
+                  Transfer PIN
+                </p>
+                <h3 className="mt-1 text-[13px] font-extrabold text-[#011a29]">Change Transfer PIN</h3>
+                <p className="mt-1 text-[11px] text-[#5b6770]">
+                  Transfer PIN is required to send money, transfer funds, or release payments.
+                </p>
+
+                <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={currentTransferPin}
+                    onChange={(e) => setCurrentTransferPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="Current PIN"
+                    className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={nextTransferPin}
+                    onChange={(e) => setNextTransferPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="New PIN"
+                    className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={confirmTransferPin}
+                    onChange={(e) => setConfirmTransferPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="Confirm PIN"
+                    className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                  />
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[10.5px] text-[#5b6770]">
+                    New profiles create their transfer PIN during the first outgoing transfer.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={changeTransferPin}
+                    className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                  >
+                    {transferPinSaved ? "PIN Updated" : "Update PIN"}
+                  </button>
+                </div>
+
+                {transferPinError && (
+                  <p className="mt-2 text-[11px] font-semibold text-[#b3261e]">{transferPinError}</p>
+                )}
+                {transferPinSaved && !transferPinError && (
+                  <p className="mt-2 text-[11px] font-semibold text-[#16794a]">
+                    Transfer PIN updated successfully.
+                  </p>
+                )}
               </div>
             </div>
           </div>

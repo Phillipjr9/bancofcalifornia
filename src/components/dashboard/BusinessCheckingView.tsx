@@ -48,7 +48,7 @@ export function BusinessCheckingView({
   const pendingExceptionsCount = exceptions.filter((e) => e.decision === "pending").length;
   const pendingApprovalsCount = approvals.filter((a) => a.status === "pending").length;
   const pendingLedgerOutbound = transactions
-    .filter((t) => t.accountId === "business-checking" && t.status === "Pending")
+    .filter((t) => t.accountId === account.id && t.status === "Pending")
     .reduce((sum, t) => sum + t.amount, 0);
   const pendingApprovalOutbound = approvals
     .filter((a) => a.status === "pending")
@@ -73,7 +73,7 @@ export function BusinessCheckingView({
     window.setTimeout(() => {
       setApprovals((prev) => prev.map((a) => (a.id === item.id ? { ...a, status: "approved" } : a)));
       onExecuteTransfer({
-        fromId: "business-checking",
+        fromId: account.id,
         toId: "external",
         amount: item.amount,
         memo: `Dual-Control Approved · Initiated by ${item.initiatedBy}`,
@@ -99,7 +99,7 @@ export function BusinessCheckingView({
           <>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "wire", accountId: "business-checking" })}
+              onClick={() => onOpenModal({ kind: "wire", accountId: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
             >
               <SendIcon className="h-4 w-4" />
@@ -110,7 +110,7 @@ export function BusinessCheckingView({
               onClick={() =>
                 onOpenModal({
                   kind: "transfer",
-                  defaultFrom: "business-checking",
+                  defaultFrom: account.id,
                   defaultTo: "business-savings",
                 })
               }
@@ -121,7 +121,7 @@ export function BusinessCheckingView({
             </button>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "deposit", accountId: "business-checking" })}
+              onClick={() => onOpenModal({ kind: "deposit", accountId: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full border border-[#cdd7de] bg-white px-5 py-2.5 text-[12px] font-bold text-[#12242f] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
             >
               <UploadIcon className="h-4 w-4 text-[#007db6]" />
@@ -501,7 +501,7 @@ export function BusinessCheckingView({
                     : "Releasing ACH supplier batch…"
                 }
                 subtitle={wireReleaseModal.item.title}
-                fromLabel="Business Checking"
+                fromLabel={account.shortName}
                 toLabel={wireReleaseModal.item.title.replace(/^Domestic Wire — |^Vendor /, "")}
                 amountLabel={formatCurrency(wireReleaseModal.item.amount)}
               />
@@ -513,7 +513,7 @@ export function BusinessCheckingView({
                 </h3>
                 <p className="mt-1.5 text-xs text-[#5b6770]">
                   <strong className="text-[#12242f]">{formatCurrency(wireReleaseModal.item.amount)}</strong>{" "}
-                  approved under Dual Control and posted to Business Checking •••• 9340.
+                  approved under Dual Control and posted to {account.shortName} {account.mask}.
                 </p>
                 <button
                   type="button"
