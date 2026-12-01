@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { formatCurrency } from "../../data/dashboardData";
 import { syncKeyToDatabase } from "../../lib/dbSync";
+import {
+  addLinkedExternalAccount,
+  EXTERNAL_ACCOUNTS_KEY,
+  getLinkedExternalAccounts,
+  removeLinkedExternalAccount,
+  type LinkedExternalAccount,
+} from "../../lib/externalAccounts";
 import { updateTransferPinForActiveCustomer } from "../../lib/transferPin";
 import { CheckCircleIcon, LockKeyIcon, ShieldIcon } from "../icons";
 import { BellRingIcon, LandmarkIcon, SettingsGearIcon } from "./DashboardIcons";
@@ -83,6 +90,14 @@ export function SecuritySettingsView() {
   const [confirmTransferPin, setConfirmTransferPin] = useState("");
   const [transferPinError, setTransferPinError] = useState("");
   const [transferPinSaved, setTransferPinSaved] = useState(false);
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getLinkedExternalAccounts(),
+  );
+  const [externalBankName, setExternalBankName] = useState("");
+  const [externalAccountNumber, setExternalAccountNumber] = useState("");
+  const [externalNickname, setExternalNickname] = useState("");
+  const [externalLinkError, setExternalLinkError] = useState("");
+  const [externalLinkSaved, setExternalLinkSaved] = useState(false);
 
   const saveProfile = () => {
     const nextName = profileName.trim();
@@ -193,6 +208,37 @@ export function SecuritySettingsView() {
     setConfirmTransferPin("");
     setTransferPinSaved(true);
     setTimeout(() => setTransferPinSaved(false), 2400);
+  };
+
+  const linkExternalAccount = () => {
+    setExternalLinkError("");
+    setExternalLinkSaved(false);
+
+    const result = addLinkedExternalAccount({
+      bank: externalBankName,
+      accountNumber: externalAccountNumber,
+      nickname: externalNickname,
+    });
+    if (!result.ok) {
+      setExternalLinkError(result.error);
+      return;
+    }
+
+    setLinkedExternalAccounts(result.accounts);
+    syncKeyToDatabase(EXTERNAL_ACCOUNTS_KEY, result.accounts);
+    window.dispatchEvent(new Event("boc-external-accounts-updated"));
+    setExternalBankName("");
+    setExternalAccountNumber("");
+    setExternalNickname("");
+    setExternalLinkSaved(true);
+    setTimeout(() => setExternalLinkSaved(false), 2400);
+  };
+
+  const unlinkExternalAccount = (accountId: string) => {
+    const updated = removeLinkedExternalAccount(accountId);
+    setLinkedExternalAccounts(updated);
+    syncKeyToDatabase(EXTERNAL_ACCOUNTS_KEY, updated);
+    window.dispatchEvent(new Event("boc-external-accounts-updated"));
   };
 
   return (
@@ -482,23 +528,91 @@ export function SecuritySettingsView() {
               </div>
               <LandmarkIcon className="h-5 w-5 text-[#007db6]" />
             </div>
+            <div className="mt-4 rounded-sm border border-[#dce3e8] bg-[#f7fafc] p-4">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#007db6]">
+                Link New External Account
+              </p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={externalBankName}
+                  onChange={(e) => setExternalBankName(e.target.value)}
+                  placeholder="Institution name"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={externalAccountNumber}
+                  onChange={(e) => setExternalAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 17))}
+                  placeholder="Account number"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  type="text"
+                  value={externalNickname}
+                  onChange={(e) => setExternalNickname(e.target.value)}
+                  placeholder="Nickname (optional)"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[10.5px] text-[#5b6770]">
+                  Linked accounts can be used in desktop Transfer between Banc accounts and external banks.
+                </p>
+                <button
+                  type="button"
+                  onClick={linkExternalAccount}
+                  className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                >
+                  {externalLinkSaved ? "Account Linked" : "Link Account"}
+                </button>
+              </div>
+              {externalLinkError && (
+                <p className="mt-2 text-[11px] font-semibold text-[#b3261e]">{externalLinkError}</p>
+              )}
+              {externalLinkSaved && !externalLinkError && (
+                <p className="mt-2 text-[11px] font-semibold text-[#16794a]">
+                  External account linked successfully.
+                </p>
+              )}
+            </div>
             <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
-              {[
-                { bank: "Vanguard Institutional Treasury", mask: "•••• 8910", status: "Verified Micro-Deposit" },
-                { bank: "Fidelity Brokerage Personal Cash", mask: "•••• 4402", status: "Verified Instant Link" },
-              ].map((ext) => (
-                <li key={ext.bank} className="flex items-center justify-between py-3">
+              {linkedExternalAccounts.map((ext) => (
+                <li key={ext.id} className="flex items-center justify-between py-3">
                   <div>
                     <p className="font-bold text-[#011a29]">{ext.bank}</p>
                     <p className="text-[11px] text-[#5b6770]">
-                      {ext.mask} · {ext.status}
+                      •••• {ext.last4}
+                      {ext.nickname ? ` · ${ext.nickname}` : ""}
+                      {` · ${ext.status}`}
                     </p>
                   </div>
-                  <span className="rounded-xs bg-[#e6f4ea] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#16794a]">
-                    Active
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-xs px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                        ext.status === "Active"
+                          ? "bg-[#e6f4ea] text-[#16794a]"
+                          : "bg-[#fff4e5] text-[#b85e00]"
+                      }`}
+                    >
+                      {ext.status === "Active" ? "Active" : "Pending"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => unlinkExternalAccount(ext.id)}
+                      className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-[#7a8994] transition-colors hover:text-[#b3261e]"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </li>
               ))}
+              {linkedExternalAccounts.length === 0 && (
+                <li className="py-4 text-[11.5px] font-semibold text-[#5b6770]">
+                  No linked external institutions yet.
+                </li>
+              )}
             </ul>
           </div>
 

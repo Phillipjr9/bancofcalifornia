@@ -1,3 +1,5 @@
+import { syncKeyToDatabase } from "./dbSync";
+
 type ActiveCustomer = {
   id?: string;
   email?: string;
@@ -38,6 +40,7 @@ function readStore(): TransferPinStore {
 
 function writeStore(store: TransferPinStore): void {
   window.localStorage.setItem(TRANSFER_PIN_KEY, JSON.stringify(store));
+  syncKeyToDatabase(TRANSFER_PIN_KEY, store);
 }
 
 export function getTransferPinForActiveCustomer(): string | null {

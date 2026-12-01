@@ -1,6 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { formatCurrency, type AccountRecord } from "../../data/dashboardData";
 import type { AccountId } from "../../lib/router";
+import {
+  EXTERNAL_ACCOUNTS_KEY,
+  getLinkedExternalAccounts,
+  type LinkedExternalAccount,
+} from "../../lib/externalAccounts";
 import {
   hasTransferPinForActiveCustomer,
   setInitialTransferPinForActiveCustomer,
@@ -39,6 +44,12 @@ export type TransferPayload = {
     | "Reward Credit";
 };
 
+type TransferEndpointChoice = AccountId | `ext:${string}`;
+
+function isExternalChoice(choice: string): choice is `ext:${string}` {
+  return choice.startsWith("ext:");
+}
+
 export function TransferModal({
   modal,
   accounts,
@@ -74,8 +85,11 @@ export function TransferModal({
             ? "business-checking"
             : "business-credit";
 
-  const [fromId, setFromId] = useState<AccountId>(defaultFrom);
-  const [toId, setToId] = useState<AccountId>(defaultTo);
+  const [transferFromChoice, setTransferFromChoice] = useState<TransferEndpointChoice>(defaultFrom);
+  const [transferToChoice, setTransferToChoice] = useState<TransferEndpointChoice>(defaultTo);
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getLinkedExternalAccounts(),
+  );
   const [amount, setAmount] = useState(
     modal?.kind === "pay-liability"
       ? String(modal.suggestedAmount)
@@ -102,7 +116,35 @@ export function TransferModal({
   const [stage, setStage] = useState<"form" | "confirm" | "pin" | "pin-setup" | "processing" | "done">("form");
   const [pendingPayload, setPendingPayload] = useState<TransferPayload | null>(null);
 
+  useEffect(() => {
+    const refreshExternalAccounts = () => {
+      setLinkedExternalAccounts(getLinkedExternalAccounts());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternalAccounts();
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshExternalAccounts);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-external-accounts-updated", refreshExternalAccounts);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
   if (!modal) return null;
+
+  const resolveTransferChoice = (choice: TransferEndpointChoice):
+    | { kind: "internal"; account: AccountRecord }
+    | { kind: "external"; account: LinkedExternalAccount }
+    | null => {
+    if (isExternalChoice(choice)) {
+      const externalId = choice.slice(4);
+      const external = linkedExternalAccounts.find((item) => item.id === externalId);
+      return external ? { kind: "external", account: external } : null;
+    }
+    const internal = accounts.find((item) => item.id === choice);
+    return internal ? { kind: "internal", account: internal } : null;
+  };
 
   const parsedAmount = Number.parseFloat(amount);
 
@@ -115,22 +157,54 @@ export function TransferModal({
     }
 
     if (modal.kind === "transfer") {
-      if (fromId === toId) {
-        setError("Choose two different accounts for an internal transfer.");
+      if (transferFromChoice === transferToChoice) {
+        setError("Choose two different transfer accounts.");
         return;
       }
-      const src = accounts.find((a) => a.id === fromId);
-      if (src && parsedAmount > src.available) {
-        setError(`Amount exceeds available funds (${formatCurrency(src.available)}).`);
+
+      const source = resolveTransferChoice(transferFromChoice);
+      const destination = resolveTransferChoice(transferToChoice);
+      if (!source || !destination) {
+        setError("Select valid transfer accounts.");
         return;
       }
-      const dst = accounts.find((a) => a.id === toId);
+      if (source.kind === "external" && destination.kind === "external") {
+        setError("Choose at least one Banc account for this transfer.");
+        return;
+      }
+
+      if (source.kind === "internal" && parsedAmount > source.account.available) {
+        setError(`Amount exceeds available funds (${formatCurrency(source.account.available)}).`);
+        return;
+      }
+
+      const fromPayloadId: AccountId | "external" =
+        source.kind === "internal" ? source.account.id : "external";
+      const toPayloadId: AccountId | "external" =
+        destination.kind === "internal" ? destination.account.id : "external";
+
+      let merchantLabel = "Internal Transfer";
+      let defaultMemo = "Internal Transfer";
+
+      if (source.kind === "internal" && destination.kind === "internal") {
+        merchantLabel = `Transfer ${source.account.shortName} → ${destination.account.shortName}`;
+        defaultMemo = "Internal Transfer";
+      } else if (source.kind === "internal" && destination.kind === "external") {
+        merchantLabel = `External Transfer Out — ${source.account.shortName} → ${destination.account.bank}`;
+        defaultMemo = `Linked external transfer to ${destination.account.bank} ••••${destination.account.last4}`;
+        setRecipient(`${destination.account.bank} (•••• ${destination.account.last4})`);
+      } else if (source.kind === "external" && destination.kind === "internal") {
+        merchantLabel = `External Transfer In — ${source.account.bank} → ${destination.account.shortName}`;
+        defaultMemo = `Linked external transfer from ${source.account.bank} ••••${source.account.last4}`;
+        setRecipient(`${source.account.bank} (•••• ${source.account.last4})`);
+      }
+
       setPendingPayload({
-        fromId,
-        toId,
+        fromId: fromPayloadId,
+        toId: toPayloadId,
         amount: parsedAmount,
-        memo: memo.trim() || "Internal Transfer",
-        merchantLabel: `Transfer ${src?.shortName} → ${dst?.shortName}`,
+        memo: memo.trim() || defaultMemo,
+        merchantLabel,
         method: "Transfer",
       });
     } else if (modal.kind === "zelle") {
@@ -823,13 +897,18 @@ export function TransferModal({
                     From Account
                   </label>
                   <select
-                    value={fromId}
-                    onChange={(e) => setFromId(e.target.value as AccountId)}
+                    value={transferFromChoice}
+                    onChange={(e) => setTransferFromChoice(e.target.value as TransferEndpointChoice)}
                     className="h-11 w-full rounded-sm border border-[#c9d4dc] bg-white px-3 text-xs font-semibold text-[#011a29] outline-none focus:border-[#007db6]"
                   >
                     {transferableDeposits.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.shortName} ({a.mask}) — {formatCurrency(a.available)}
+                      </option>
+                    ))}
+                    {linkedExternalAccounts.map((account) => (
+                      <option key={`from-${account.id}`} value={`ext:${account.id}`}>
+                        {account.bank} (•••• {account.last4})
                       </option>
                     ))}
                   </select>
@@ -839,13 +918,18 @@ export function TransferModal({
                     To Account
                   </label>
                   <select
-                    value={toId}
-                    onChange={(e) => setToId(e.target.value as AccountId)}
+                    value={transferToChoice}
+                    onChange={(e) => setTransferToChoice(e.target.value as TransferEndpointChoice)}
                     className="h-11 w-full rounded-sm border border-[#c9d4dc] bg-white px-3 text-xs font-semibold text-[#011a29] outline-none focus:border-[#007db6]"
                   >
                     {transferableDeposits.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.shortName} ({a.mask})
+                      </option>
+                    ))}
+                    {linkedExternalAccounts.map((account) => (
+                      <option key={`to-${account.id}`} value={`ext:${account.id}`}>
+                        {account.bank} (•••• {account.last4})
                       </option>
                     ))}
                   </select>
