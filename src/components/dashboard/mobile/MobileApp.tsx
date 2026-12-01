@@ -187,6 +187,9 @@ export function MobileApp({
             {screen === "transfer" && (
               <MobileTransferScreen
                 accounts={orderedAccounts}
+                defaultFromId={
+                  selected?.kind === "deposit" && selected.id !== "cd" ? selected.id : undefined
+                }
                 onExecuteTransfer={onExecuteTransfer}
                 onClose={() => setScreen("home")}
               />

@@ -613,16 +613,24 @@ export function PaymentScreen({
 
 export function MobileTransferScreen({
   accounts,
+  defaultFromId,
   onExecuteTransfer,
   onClose,
 }: {
   accounts: AccountRecord[];
+  defaultFromId?: AccountId;
   onExecuteTransfer: (p: TransferPayload) => void;
   onClose: () => void;
 }) {
   const transferable = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const [fromId, setFromId] = useState<AccountId>(transferable[0]?.id ?? "checking");
-  const [toId, setToId] = useState<AccountId>(transferable[1]?.id ?? transferable[0]?.id ?? "savings");
+  const resolvedDefaultFrom =
+    defaultFromId && transferable.some((a) => a.id === defaultFromId)
+      ? defaultFromId
+      : transferable[0]?.id ?? "checking";
+  const [fromId, setFromId] = useState<AccountId>(resolvedDefaultFrom);
+  const [toId, setToId] = useState<AccountId>(
+    transferable.find((a) => a.id !== resolvedDefaultFrom)?.id ?? resolvedDefaultFrom,
+  );
   const [sendOn, setSendOn] = useState(new Date().toLocaleDateString("en-US"));
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("Internal transfer");

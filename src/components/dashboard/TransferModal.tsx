@@ -62,10 +62,11 @@ export function TransferModal({
   onExecute: (payload: TransferPayload) => void;
 }) {
   const transferableDeposits = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+  const fallbackTransferFrom: AccountId = transferableDeposits[0]?.id ?? "checking";
 
   const defaultFrom: AccountId =
     modal?.kind === "transfer"
-      ? modal.defaultFrom ?? "checking"
+      ? modal.defaultFrom ?? fallbackTransferFrom
       : modal?.kind === "zelle" || modal?.kind === "wire"
         ? modal.accountId
         : modal?.kind === "pay-liability"
@@ -74,9 +75,12 @@ export function TransferModal({
             ? "business-checking"
             : "business-credit";
 
+  const fallbackTransferTo: AccountId =
+    transferableDeposits.find((a) => a.id !== defaultFrom)?.id ?? defaultFrom;
+
   const defaultTo: AccountId =
     modal?.kind === "transfer"
-      ? modal.defaultTo ?? (defaultFrom === "checking" ? "savings" : "checking")
+      ? modal.defaultTo ?? fallbackTransferTo
       : modal?.kind === "deposit"
         ? modal.accountId
         : modal?.kind === "pay-liability"

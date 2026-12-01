@@ -380,6 +380,16 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const businessAccounts = accounts.filter((a) => a.group === "business");
   const getAccount = (id: AccountId) => accounts.find((a) => a.id === id) ?? accounts[0];
   const getTransactions = (id: AccountId) => transactions.filter((t) => t.accountId === id);
+  const transferableDeposits = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+
+  const getTransferDefaults = () => {
+    const activeDeposit = accounts.find(
+      (a) => a.id === section && a.kind === "deposit" && a.id !== "cd",
+    );
+    const from = activeDeposit?.id ?? transferableDeposits[0]?.id ?? "checking";
+    const to = transferableDeposits.find((a) => a.id !== from)?.id ?? from;
+    return { from, to };
+  };
 
   const sidebarValue = (acc: AccountRecord) =>
     acc.kind === "loan" || acc.id === "business-card" ? acc.balance : acc.available;
@@ -469,7 +479,12 @@ export function Dashboard({ section }: { section: DashboardSection }) {
             type="button"
             onClick={() => {
               setMobileNavOpen(false);
-              setModal({ kind: "transfer" });
+              const defaults = getTransferDefaults();
+              setModal({
+                kind: "transfer",
+                defaultFrom: defaults.from,
+                defaultTo: defaults.to,
+              });
             }}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-[#3c4c58] transition-colors hover:bg-[#f2f5f8] hover:text-[#007db6]"
           >
