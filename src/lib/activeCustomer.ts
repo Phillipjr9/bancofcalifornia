@@ -1,4 +1,5 @@
 import { getCachedStateValue } from "./dbSync";
+import type { AccountRecord, CashFlowMonth, TransactionItem } from "../data/dashboardData";
 
 export type ActiveCustomerIdentity = {
   id?: string;
@@ -24,7 +25,7 @@ type StoredCustomerRecord = {
 /**
  * Resolves the active customer identity across devices.
  * 1. Matches `boc-active-customer` against the hydrated `banc-admin:customers-v2` directory so fresh edits (name, email, city, phone) on another device are reflected immediately.
- * 2. When a new device opens `#/dashboard` before setting `boc-active-customer` (or in private browsing), falls back to the sole/primary customer in `banc-admin:customers-v2` or `entityName` on `boc-accounts-v2`.
+ * 2. When only one customer exists in `banc-admin:customers-v2` (and no explicit sign-out cleared session), resolves that sole customer.
  */
 export function resolveActiveCustomer(): ActiveCustomerIdentity {
   let localActive: { id?: string; name?: string; email?: string } | null = null;
@@ -81,30 +82,65 @@ export function resolveActiveCustomer(): ActiveCustomerIdentity {
     };
   }
 
-  const accounts = getCachedStateValue<{ entityName?: string }[]>("boc-accounts-v2", []);
-  const firstNamedAccount = Array.isArray(accounts)
-    ? accounts.find((a) => typeof a?.entityName === "string" && a.entityName.trim().length > 0)
-    : undefined;
-  if (firstNamedAccount?.entityName) {
-    const entityLower = firstNamedAccount.entityName.trim().toLowerCase();
-    const matchedByEntity = Array.isArray(customers)
-      ? customers.find((c) => c.name?.trim().toLowerCase() === entityLower)
-      : undefined;
-    if (matchedByEntity?.name) {
+  const accounts = getCachedStateValue<{ entityName?: string; customerId?: string; ownerEmail?: string }[]>(
+    "boc-accounts-v2",
+    [],
+  );
+  if (Array.isArray(customers) && customers.length === 0 && Array.isArray(accounts) && accounts.length > 0) {
+    const firstNamedAccount = accounts.find(
+      (a) => typeof a?.entityName === "string" && a.entityName.trim().length > 0,
+    );
+    if (firstNamedAccount?.entityName) {
       return {
-        id: matchedByEntity.id,
-        name: matchedByEntity.name,
-        email: matchedByEntity.email,
-        phone: matchedByEntity.phone,
-        city: matchedByEntity.city,
-        username: matchedByEntity.username,
-        segment: matchedByEntity.segment,
+        id: firstNamedAccount.customerId,
+        name: firstNamedAccount.entityName.trim(),
+        email: firstNamedAccount.ownerEmail,
       };
     }
-    return { name: firstNamedAccount.entityName.trim() };
   }
 
   return { name: "Account Holder" };
+}
+
+/**
+ * Checks whether an account belongs to the active customer.
+ * Ensures multi-customer setups only surface accounts created for the signed-in customer.
+ */
+export function accountBelongsToCustomer(
+  account: Pick<AccountRecord, "customerId" | "ownerEmail" | "entityName" | "subtitle">,
+  customer: ActiveCustomerIdentity,
+  totalCustomersCount?: number,
+): boolean {
+  const hasRealIdentity = Boolean(
+    customer.id || customer.email || (customer.name && customer.name !== "Account Holder"),
+  );
+  if (!hasRealIdentity) {
+    return false;
+  }
+
+  if (account.customerId && customer.id) {
+    return account.customerId === customer.id;
+  }
+  if (account.ownerEmail && customer.email) {
+    return account.ownerEmail.trim().toLowerCase() === customer.email.trim().toLowerCase();
+  }
+  if (account.entityName && customer.name) {
+    if (account.entityName.trim().toLowerCase() === customer.name.trim().toLowerCase()) {
+      return true;
+    }
+  }
+  // Legacy/untagged accounts created when there was only a single customer in the console
+  const customers =
+    typeof totalCustomersCount === "number"
+      ? totalCustomersCount
+      : getCachedStateValue<unknown[]>("banc-admin:customers-v2", []).length;
+  if (!account.customerId && !account.ownerEmail && !account.entityName && customers <= 1) {
+    return true;
+  }
+  if (!account.customerId && !account.ownerEmail && customers === 1) {
+    return true;
+  }
+  return false;
 }
 
 export function resolveSessionLocationLabel(customerCity?: string): string {
@@ -147,3 +183,44 @@ export function formatLedgerDateLabel(dateStr: string): string {
   return dateStr;
 }
 
+export function parseLedgerTimestamp(dateStr: string): number {
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr;
+  const ts = Date.parse(normalized);
+  return Number.isNaN(ts) ? 0 : ts;
+}
+
+/**
+ * Computes a rolling 6-month cash flow series from actual ledger transactions.
+ */
+export function buildRollingCashFlow(
+  transactions: TransactionItem[],
+  accountIds?: string[],
+): CashFlowMonth[] {
+  const allowed = accountIds ? new Set(accountIds) : null;
+  const now = new Date();
+  const buckets: { key: string; month: string; inflow: number; outflow: number }[] = [];
+  for (let offset = 5; offset >= 0; offset--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const month = d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+    buckets.push({ key, month, inflow: 0, outflow: 0 });
+  }
+  const bucketMap = new Map(buckets.map((b) => [b.key, b]));
+
+  for (const tx of transactions) {
+    if (allowed && !allowed.has(tx.accountId)) continue;
+    const ts = parseLedgerTimestamp(tx.date);
+    if (!ts) continue;
+    const d = new Date(ts);
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const bucket = bucketMap.get(key);
+    if (!bucket) continue;
+    if (tx.amount >= 0) {
+      bucket.inflow = Math.round((bucket.inflow + tx.amount) * 100) / 100;
+    } else {
+      bucket.outflow = Math.round((bucket.outflow + Math.abs(tx.amount)) * 100) / 100;
+    }
+  }
+
+  return buckets.map(({ month, inflow, outflow }) => ({ month, inflow, outflow }));
+}

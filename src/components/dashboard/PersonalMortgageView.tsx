@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   formatCurrency,
   MORTGAGE_ESCROW_ITEMS,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { getCachedStateValue, hasHydrationAttempted, setCachedStateValue, syncKeyToDatabase } from "../../lib/dbSync";
 import { CalendarIcon, CheckCircleIcon, ShieldIcon } from "../icons";
 import { HomeLoanIcon, TransferIcon, TrendingUpIcon } from "./DashboardIcons";
 import { AccountHeaderBanner, StatementsCard, TransactionLedger } from "./DashboardShared";
 import type { ActionModalKind } from "./TransferModal";
+
+const MORTGAGE_AUTOPAY_KEY = "boc-mortgage-autopay-v1";
 
 export function PersonalMortgageView({
   account,
@@ -20,23 +23,49 @@ export function PersonalMortgageView({
   onOpenModal: (m: ActionModalKind) => void;
 }) {
   const [extraMonthly, setExtraMonthly] = useState(300);
-  const [autoPayOn, setAutoPayOn] = useState(true);
+  const [autoPayOn, setAutoPayOn] = useState(() =>
+    Boolean(getCachedStateValue<boolean>(MORTGAGE_AUTOPAY_KEY, false)),
+  );
 
-  const original = account.originalPrincipal ?? 540000;
-  const remaining = account.balance;
+  useEffect(() => {
+    const refresh = () => {
+      setAutoPayOn(Boolean(getCachedStateValue<boolean>(MORTGAGE_AUTOPAY_KEY, false)));
+    };
+    window.addEventListener("boc-db-hydrated", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  const toggleAutoPay = () => {
+    const next = !autoPayOn;
+    setAutoPayOn(next);
+    if (setCachedStateValue(MORTGAGE_AUTOPAY_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(MORTGAGE_AUTOPAY_KEY, next);
+    }
+  };
+
+  const remaining = Math.max(0, account.balance);
+  const original = account.originalPrincipal && account.originalPrincipal > 0 ? account.originalPrincipal : Math.max(remaining, 1);
   const principalPaid = Math.max(0, original - remaining);
-  const paidPct = Math.min(100, (principalPaid / original) * 100);
+  const paidPct = original > 0 ? Math.min(100, (principalPaid / original) * 100) : 0;
   const apr = account.apr ?? 6.125;
   const monthlyRate = apr / 100 / 12;
-  const basePI = 3250 - 520; // illustrative P&I portion vs escrow
+  const basePI =
+    remaining > 0 && monthlyRate > 0
+      ? Math.round(((original * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -360))) * 100) / 100
+      : 0;
+  const nextInterestPart = Math.round(remaining * monthlyRate * 100) / 100;
+  const nextPrincipalPart = Math.max(0, Math.round((basePI - nextInterestPart) * 100) / 100);
 
-  // Calculate months remaining with vs without extra principal
   const calcPayoff = (extra: number) => {
     let bal = remaining;
     let totalInterest = 0;
     let m = 0;
     const pmt = basePI + extra;
-    while (bal > 0.01 && m < 420) {
+    while (bal > 0.01 && m < 420 && pmt > 0) {
       const interest = bal * monthlyRate;
       const princ = Math.min(bal, pmt - interest);
       if (princ <= 0) break;
@@ -52,16 +81,21 @@ export function PersonalMortgageView({
   const monthsSaved = Math.max(0, baseline.months - accelerated.months);
   const interestSaved = Math.max(0, baseline.totalInterest - accelerated.totalInterest);
 
+  const nextDue = (() => {
+    const now = new Date();
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  })();
+
   return (
     <div className="space-y-6">
-      {/* 1. Banner */}
       <AccountHeaderBanner
         account={account}
         accentLabel="30-Year Fixed Home Mortgage"
         rightStats={[
-          { label: "Interest Rate", value: `${apr.toFixed(3)}% Fixed`, sub: "319 payments left" },
-          { label: "Next Payment Due", value: "$3,250.00", sub: "AutoPay Mar 20, 2026" },
-          { label: "Escrow Balance", value: "$6,420.15", sub: "Tax & Hazard Insurance" },
+          { label: "Interest Rate", value: `${apr.toFixed(3)}% Fixed`, sub: `${baseline.months} est. payments left` },
+          { label: "Monthly P&I", value: formatCurrency(basePI), sub: remaining > 0 ? `Next due ${nextDue}` : "Paid in full" },
+          { label: "Principal Paid", value: formatCurrency(principalPaid), sub: `${paidPct.toFixed(1)}% of original note` },
         ]}
         actions={
           <>
@@ -70,9 +104,8 @@ export function PersonalMortgageView({
               onClick={() =>
                 onOpenModal({
                   kind: "pay-liability",
-                  targetId: "mortgage",
-                  fromId: "checking",
-                  suggestedAmount: 3250,
+                  targetId: account.id,
+                  suggestedAmount: basePI || remaining,
                 })
               }
               className="inline-flex items-center gap-2 rounded-sm rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
@@ -85,9 +118,8 @@ export function PersonalMortgageView({
               onClick={() =>
                 onOpenModal({
                   kind: "pay-liability",
-                  targetId: "mortgage",
-                  fromId: "checking",
-                  suggestedAmount: 1000,
+                  targetId: account.id,
+                  suggestedAmount: Math.min(remaining, 1000),
                 })
               }
               className="inline-flex items-center gap-2 rounded-sm rounded-full border border-[#cdd7de] bg-white px-5 py-2.5 text-[12px] font-bold text-[#12242f] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
@@ -99,9 +131,7 @@ export function PersonalMortgageView({
         }
       />
 
-      {/* 2. Workspace */}
       <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
-        {/* Left: Amortization Progress + Payment Breakdown + Ledger */}
         <div className="space-y-6">
           <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -110,11 +140,11 @@ export function PersonalMortgageView({
                   Loan Paydown & Home Equity
                 </p>
                 <h2 className="mt-1 font-display text-lg font-extrabold text-[#011a29]">
-                  {paidPct.toFixed(1)}% of Original {formatCurrency(original)} Principal Paid
+                  {paidPct.toFixed(1)}% of Original {formatCurrency(account.originalPrincipal ?? remaining)} Principal Paid
                 </h2>
               </div>
               <span className="inline-flex items-center gap-1 rounded-xs bg-[#e6f4ea] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#16794a]">
-                <CheckCircleIcon className="h-3.5 w-3.5" /> On-Time History
+                <CheckCircleIcon className="h-3.5 w-3.5" /> Active Loan
               </span>
             </div>
 
@@ -125,48 +155,45 @@ export function PersonalMortgageView({
               />
             </div>
 
-            {/* Monthly Payment Breakdown */}
             <div className="mt-6 grid gap-4 sm:grid-cols-3">
               <div className="rounded-sm bg-[#eef7fb] p-4">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#007db6]">
                   Principal (Next Pmt)
                 </p>
                 <p className="mt-1 font-display text-xl font-black tabular-nums text-[#011a29]">
-                  $864.41
+                  {formatCurrency(nextPrincipalPart)}
                 </p>
                 <p className="mt-0.5 text-[10.5px] text-[#5b6770]">Builds equity directly</p>
               </div>
               <div className="rounded-sm bg-[#f4f7f9] p-4">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#5b6770]">
-                  Interest (6.125%)
+                  Interest ({apr.toFixed(3)}%)
                 </p>
                 <p className="mt-1 font-display text-xl font-black tabular-nums text-[#011a29]">
-                  $1,865.59
+                  {formatCurrency(nextInterestPart)}
                 </p>
                 <p className="mt-0.5 text-[10.5px] text-[#5b6770]">1098 Tax Deductible*</p>
               </div>
               <div className="rounded-sm bg-[#f4f7f9] p-4">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#5b6770]">
-                  Escrow (Tax & Ins)
+                  Est. Monthly P&I
                 </p>
                 <p className="mt-1 font-display text-xl font-black tabular-nums text-[#011a29]">
-                  $520.00
+                  {formatCurrency(basePI)}
                 </p>
-                <p className="mt-0.5 text-[10.5px] text-[#5b6770]">Orange County Tax + Hazard</p>
+                <p className="mt-0.5 text-[10.5px] text-[#5b6770]">30-year fixed schedule</p>
               </div>
             </div>
           </div>
 
           <TransactionLedger
-            title="Mortgage Payment & Escrow Ledger"
+            title="Mortgage Payment Ledger"
             transactions={transactions}
             accountMask={account.mask}
           />
         </div>
 
-        {/* Right: Extra Principal Payoff Calculator + Escrow Summary + AutoPay + Statements */}
         <div className="space-y-6">
-          {/* Interactive Extra Principal Simulator */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
             <div className="flex items-center justify-between">
               <div>
@@ -192,7 +219,7 @@ export function PersonalMortgageView({
                 <strong className="text-white">
                   {Math.floor(monthsSaved / 12)} yrs {monthsSaved % 12} mos
                 </strong>{" "}
-                off your 30-year schedule
+                off your schedule
               </p>
             </div>
 
@@ -219,47 +246,49 @@ export function PersonalMortgageView({
             </div>
           </div>
 
-          {/* Escrow Account Summary */}
-          <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
-                  Tax & Insurance Impound
-                </p>
-                <h3 className="mt-0.5 font-display text-base font-extrabold text-[#011a29]">
-                  Escrow Summary
-                </h3>
+          {MORTGAGE_ESCROW_ITEMS.length > 0 && (
+            <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                    Tax & Insurance Impound
+                  </p>
+                  <h3 className="mt-0.5 font-display text-base font-extrabold text-[#011a29]">
+                    Escrow Summary
+                  </h3>
+                </div>
+                <ShieldIcon className="h-5 w-5 text-[#007db6]" />
               </div>
-              <ShieldIcon className="h-5 w-5 text-[#007db6]" />
+              <ul className="mt-3.5 divide-y divide-[#edf1f4] text-xs">
+                {MORTGAGE_ESCROW_ITEMS.map((item) => (
+                  <li key={item.label} className="py-2.5">
+                    <div className="flex justify-between gap-3">
+                      <span className="font-bold text-[#011a29]">{item.label}</span>
+                      <span className="shrink-0 font-mono font-extrabold text-[#007db6]">{item.value}</span>
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] text-[#5b6770]">{item.note}</p>
+                  </li>
+                ))}
+              </ul>
             </div>
-            <ul className="mt-3.5 divide-y divide-[#edf1f4] text-xs">
-              {MORTGAGE_ESCROW_ITEMS.map((item) => (
-                <li key={item.label} className="py-2.5">
-                  <div className="flex justify-between gap-3">
-                    <span className="font-bold text-[#011a29]">{item.label}</span>
-                    <span className="shrink-0 font-mono font-extrabold text-[#007db6]">{item.value}</span>
-                  </div>
-                  <p className="mt-0.5 text-[10.5px] text-[#5b6770]">{item.note}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
+          )}
 
-          {/* AutoPay Status */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <CalendarIcon className="h-5 w-5 text-[#007db6]" />
                 <div>
                   <p className="text-xs font-extrabold text-[#011a29]">Monthly AutoPay</p>
-                  <p className="text-[10.5px] text-[#5b6770]">Drafts Essential Checking •••• 4821 on the 20th</p>
+                  <p className="text-[10.5px] text-[#5b6770]">
+                    {autoPayOn ? "Enabled for monthly payment draft" : "Turn on to draft monthly payment automatically"}
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={autoPayOn}
-                onClick={() => setAutoPayOn(!autoPayOn)}
+                onClick={toggleAutoPay}
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                   autoPayOn ? "bg-[#007db6]" : "bg-[#c6d1d8]"
                 }`}
@@ -273,7 +302,7 @@ export function PersonalMortgageView({
             </div>
           </div>
 
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
         </div>
       </div>
     </div>

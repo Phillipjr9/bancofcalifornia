@@ -27,8 +27,8 @@ export type ActionModalKind =
   | { kind: "credit-draw"; mode: "draw" | "repay" }
   | {
       kind: "pay-liability";
-      targetId: "mortgage" | "business-card" | "commercial-loan";
-      fromId: "checking" | "business-checking";
+      targetId: AccountId;
+      fromId?: AccountId;
       suggestedAmount: number;
     };
 
@@ -87,10 +87,10 @@ export function TransferModal({
       : modal?.kind === "zelle" || modal?.kind === "wire"
         ? modal.accountId
         : modal?.kind === "pay-liability"
-          ? modal.fromId
+          ? modal.fromId ?? fallbackTransferFrom
           : modal?.kind === "credit-draw" && modal.mode === "repay"
-            ? "business-checking"
-            : "business-credit";
+            ? transferableDeposits[0]?.id ?? "business-checking"
+            : accounts.find((a) => a.kind === "credit")?.id ?? "business-credit";
 
   const fallbackTransferTo: TransferEndpointChoice =
     transferableDeposits.find((a) => a.id !== defaultFrom)?.id ??
@@ -367,9 +367,14 @@ export function TransferModal({
     } else if (modal.kind === "pay-liability") {
       setPendingExternalFrom(null);
       setPendingExternalTo(null);
-      const src = accounts.find((a) => a.id === modal.fromId);
+      const resolvedFromId = modal.fromId ?? transferableDeposits[0]?.id;
+      const src = resolvedFromId ? accounts.find((a) => a.id === resolvedFromId) : undefined;
       const target = accounts.find((a) => a.id === modal.targetId);
-      if (src && parsedAmount > src.available) {
+      if (!src) {
+        setError("Open or fund a deposit account first to submit a payment.");
+        return;
+      }
+      if (parsedAmount > src.available) {
         setError(`Exceeds available funds in ${src.shortName} (${formatCurrency(src.available)}).`);
         return;
       }
@@ -378,10 +383,10 @@ export function TransferModal({
         return;
       }
       setPendingPayload({
-        fromId: modal.fromId,
+        fromId: src.id,
         toId: modal.targetId,
         amount: parsedAmount,
-        memo: memo.trim() || `Scheduled online payment from ${src?.shortName} (${src?.mask})`,
+        memo: memo.trim() || `Scheduled online payment from ${src.shortName} (${src.mask})`,
         merchantLabel: `Payment to ${target?.name} ${target?.mask}`,
         method: "Payment",
       });
@@ -624,7 +629,7 @@ export function TransferModal({
             subtitle={`${accountLabel(pendingPayload.fromId)} → ${accountLabel(pendingPayload.toId)}`}
             fromLabel={accountLabel(pendingPayload.fromId)}
             toLabel={accountLabel(pendingPayload.toId)}
-            checkNumber={checkNum || "1092"}
+            checkNumber={checkNum || "1001"}
             amountLabel={formatCurrency(pendingPayload.amount)}
           />
         ) : stage === "done" && doneRef ? (

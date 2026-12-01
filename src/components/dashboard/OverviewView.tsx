@@ -714,57 +714,76 @@ export function OverviewView({
           <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
             <h2 className="font-display text-[15px] font-bold text-[#12242f]">Alerts</h2>
             <ul className="mt-3 divide-y divide-[#f0f3f6]">
-              {[
-                ...(byId("cd")
-                  ? [
-                      {
-                        text: `12-Month CD (${byId("cd")!.mask}) — review maturity instructions`,
-                        target: "cd" as DashboardSection,
-                      },
-                    ]
-                  : []),
-                ...(byId("business-card")
-                  ? [
-                      {
-                        text: "BancEdge® rewards: 148,920 pts available",
-                        target: "business-card" as DashboardSection,
-                      },
-                    ]
-                  : []),
-                ...(byId("mortgage")
-                  ? [
-                      {
-                        text: "Mortgage AutoPay drafts Mar 20 ($3,250.00)",
-                        target: "mortgage" as DashboardSection,
-                      },
-                    ]
-                  : []),
-                {
-                  text: "Security & multi-device transfer PIN active",
-                  target: "settings" as DashboardSection,
-                },
-                ...(linkedExternalAccounts.some((e) => e.status === "Active")
-                  ? [
-                      {
-                        text: `${linkedExternalAccounts.filter((e) => e.status === "Active").length} verified external account${
-                          linkedExternalAccounts.filter((e) => e.status === "Active").length === 1 ? "" : "s"
-                        } ready for transfers`,
-                        target: "settings" as DashboardSection,
-                      },
-                    ]
-                  : []),
-              ].map((a) => (
-                <li key={a.text}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectAccount(a.target)}
-                    className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:text-[#007db6]"
-                  >
-                    {a.text}
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#c3cdd4]" />
-                  </button>
-                </li>
-              ))}
+              {(() => {
+                const cdAcc = accounts.find((a) => a.id === "cd" || a.name.toLowerCase().includes("cd"));
+                const cardAcc = accounts.find(
+                  (a) => a.id === "business-card" || a.name.toLowerCase().includes("card"),
+                );
+                const mortgageAcc = accounts.find(
+                  (a) => a.id === "mortgage" || a.name.toLowerCase().includes("mortgage"),
+                );
+                const cardPts = cardAcc
+                  ? Math.round(
+                      transactions
+                        .filter((t) => t.accountId === cardAcc.id && t.amount < 0)
+                        .reduce((s, t) => s + Math.abs(t.amount), 0) * 2,
+                    )
+                  : 0;
+                const activeExtCount = linkedExternalAccounts.filter((e) => e.status === "Active").length;
+
+                const alertItems = [
+                  ...(cdAcc
+                    ? [
+                        {
+                          text: `${cdAcc.shortName} (${cdAcc.mask}) — review maturity instructions`,
+                          target: cdAcc.id as DashboardSection,
+                        },
+                      ]
+                    : []),
+                  ...(cardAcc && cardPts > 0
+                    ? [
+                        {
+                          text: `BancEdge® rewards: ${cardPts.toLocaleString()} pts available`,
+                          target: cardAcc.id as DashboardSection,
+                        },
+                      ]
+                    : []),
+                  ...(mortgageAcc && mortgageAcc.balance > 0
+                    ? [
+                        {
+                          text: `${mortgageAcc.shortName} (${mortgageAcc.mask}) — balance ${formatCurrency(mortgageAcc.balance)}`,
+                          target: mortgageAcc.id as DashboardSection,
+                        },
+                      ]
+                    : []),
+                  {
+                    text: "Security & multi-device transfer PIN settings",
+                    target: "settings" as DashboardSection,
+                  },
+                  ...(activeExtCount > 0
+                    ? [
+                        {
+                          text: `${activeExtCount} verified external account${
+                            activeExtCount === 1 ? "" : "s"
+                          } ready for transfers`,
+                          target: "settings" as DashboardSection,
+                        },
+                      ]
+                    : []),
+                ];
+                return alertItems.map((a) => (
+                  <li key={a.text}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectAccount(a.target)}
+                      className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-[12.5px] font-semibold text-[#3c4c58] transition-colors hover:text-[#007db6]"
+                    >
+                      {a.text}
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#c3cdd4]" />
+                    </button>
+                  </li>
+                ));
+              })()}
             </ul>
           </section>
         </div>

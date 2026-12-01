@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   formatCurrency,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
-import { formatLedgerDateLabel } from "../../lib/activeCustomer";
+import { formatLedgerDateLabel, localIsoDate, parseLedgerTimestamp } from "../../lib/activeCustomer";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
@@ -44,16 +44,46 @@ export function PersonalCdView({
   }, []);
 
   const apy = account.apy ?? 4.1;
+
+  const termMetrics = useMemo(() => {
+    const now = Date.now();
+    const openedIso = account.openedDate || localIsoDate();
+    const openTs = parseLedgerTimestamp(openedIso) || now;
+    const defaultMat = new Date(openTs);
+    defaultMat.setUTCFullYear(defaultMat.getUTCFullYear() + 1);
+    const matTs = account.maturityDate ? parseLedgerTimestamp(account.maturityDate) || defaultMat.getTime() : defaultMat.getTime();
+    const totalDays = Math.max(1, Math.round((matTs - openTs) / 86_400_000));
+    const elapsedDays = Math.min(totalDays, Math.max(0, Math.round((now - openTs) / 86_400_000)));
+    const remainingDays = Math.max(0, totalDays - elapsedDays);
+    const pct = Math.min(100, Math.round((elapsedDays / totalDays) * 1000) / 10);
+    const openedLabel = formatLedgerDateLabel(openedIso);
+    const maturityLabel = account.maturityDate
+      ? formatLedgerDateLabel(account.maturityDate)
+      : formatLedgerDateLabel(defaultMat.toISOString().slice(0, 10));
+    return { totalDays, elapsedDays, remainingDays, pct, openedLabel, maturityLabel };
+  }, [account.openedDate, account.maturityDate]);
+
+  const interestFromLedger = useMemo(
+    () =>
+      transactions
+        .filter(
+          (t) =>
+            t.accountId === account.id &&
+            t.amount > 0 &&
+            (t.method === "Interest" || t.category.toLowerCase().includes("interest")),
+        )
+        .reduce((s, t) => s + t.amount, 0),
+    [transactions, account.id],
+  );
+
   const originalDeposit =
     account.originalPrincipal && account.originalPrincipal > 0
       ? account.originalPrincipal
-      : Math.round((account.balance / (1 + (apy / 100) * (195 / 365))) * 100) / 100;
+      : Math.max(0, Math.round((account.balance - interestFromLedger) * 100) / 100);
   const accruedToDate = Math.max(0, Math.round((account.balance - originalDeposit) * 100) / 100);
   const projectedMaturityValue = Math.round(originalDeposit * (1 + apy / 100) * 100) / 100;
   const remainingInterest = Math.max(0, Math.round((projectedMaturityValue - account.balance) * 100) / 100);
   const earlyPenalty = Math.round(originalDeposit * (apy / 100) * (90 / 365) * 100) / 100;
-  const maturityLabel = account.maturityDate ? formatLedgerDateLabel(account.maturityDate) : "Aug 15, 2027";
-  const openedLabel = account.openedDate ? formatLedgerDateLabel(account.openedDate) : "Aug 15, 2026";
   const todayFormatted = new Date().toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
@@ -74,11 +104,11 @@ export function PersonalCdView({
       {/* 1. Banner */}
       <AccountHeaderBanner
         account={account}
-        accentLabel="12-Month Fixed-Rate CD"
+        accentLabel="Fixed-Rate Certificate of Deposit"
         rightStats={[
           { label: "Locked Rate", value: `${apy.toFixed(2)}% APY*`, sub: "Guaranteed until maturity" },
           { label: "Interest Earned", value: `+${formatCurrency(accruedToDate)}`, sub: "Compounded quarterly" },
-          { label: "Maturity Date", value: maturityLabel, sub: "170 days remaining" },
+          { label: "Maturity Date", value: termMetrics.maturityLabel, sub: `${termMetrics.remainingDays} days remaining` },
         ]}
         actions={
           <div className="flex flex-wrap items-center gap-3">
@@ -87,11 +117,11 @@ export function PersonalCdView({
               className="inline-flex items-center gap-2 rounded-sm rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
             >
               <TrendingUpIcon className="h-4 w-4" />
-              Open Additional CD Ladder
+              Open Additional CD
             </a>
             <span className="inline-flex items-center gap-1.5 rounded-sm border border-[#dbe3e9] bg-[#f4f6f8] px-3.5 py-2 text-[11px] font-semibold text-[#51606c]">
               <ClockIcon className="h-4 w-4 text-[#fcb900]" />
-              10-Day Grace Period Starts {maturityLabel}
+              10-Day Grace Period Starts {termMetrics.maturityLabel}
             </span>
           </div>
         }
@@ -101,7 +131,6 @@ export function PersonalCdView({
       <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
         {/* Left: Term Progress + CD Ledger */}
         <div className="space-y-6">
-          {/* Term Progress & Yield Forecast */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -109,25 +138,25 @@ export function PersonalCdView({
                   Certificate Term Progress
                 </p>
                 <h2 className="mt-1 font-display text-lg font-extrabold text-[#011a29]">
-                  195 of 365 Days Elapsed (53.4%)
+                  {termMetrics.elapsedDays} of {termMetrics.totalDays} Days Elapsed ({termMetrics.pct}%)
                 </h2>
               </div>
               <span className="rounded-xs bg-[#eef7fb] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#007db6]">
-                170 Days to Maturity
+                {termMetrics.remainingDays} Days to Maturity
               </span>
             </div>
 
             <div className="mt-5 h-3.5 w-full overflow-hidden rounded-full bg-[#e5eaee]">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#007db6] to-[#30bced]"
-                style={{ width: "53.4%" }}
+                style={{ width: `${termMetrics.pct}%` }}
               />
             </div>
 
             <div className="mt-2 flex justify-between text-[11px] font-semibold text-[#5b6770]">
-              <span>Opened {openedLabel}</span>
+              <span>Opened {termMetrics.openedLabel}</span>
               <span>Today · {todayFormatted}</span>
-              <span className="font-bold text-[#011a29]">Matures {maturityLabel}</span>
+              <span className="font-bold text-[#011a29]">Matures {termMetrics.maturityLabel}</span>
             </div>
 
             <div className="mt-6 grid gap-4 sm:grid-cols-3">
@@ -167,12 +196,11 @@ export function PersonalCdView({
 
         {/* Right: Maturity Instructions + Early Withdrawal Disclosure + Statements */}
         <div className="space-y-6">
-          {/* Interactive Maturity Instructions */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
-                  {maturityLabel} Disposition
+                  {termMetrics.maturityLabel} Disposition
                 </p>
                 <h3 className="mt-0.5 font-display text-base font-extrabold text-[#011a29]">
                   Maturity Instructions
@@ -197,7 +225,7 @@ export function PersonalCdView({
                   {
                     id: "payout-all",
                     title: "Close & Transfer Full Proceeds",
-                    desc: "Deposit principal + interest into High-Yield Savings at maturity.",
+                    desc: "Deposit principal + interest into a linked deposit account at maturity.",
                   },
                 ] as const
               ).map((opt) => {
@@ -257,7 +285,7 @@ export function PersonalCdView({
               <div className="flex justify-between py-2.5">
                 <dt className="text-[#5b6770]">Net Early Closeout Value</dt>
                 <dd className="font-mono font-extrabold text-[#011a29]">
-                  {formatCurrency(account.balance - earlyPenalty)}
+                  {formatCurrency(Math.max(0, account.balance - earlyPenalty))}
                 </dd>
               </div>
             </dl>
@@ -267,7 +295,7 @@ export function PersonalCdView({
             </div>
           </div>
 
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
         </div>
       </div>
     </div>

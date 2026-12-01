@@ -10,18 +10,6 @@ type ActiveCustomer = {
 type TransferPinStore = Record<string, string>;
 
 const TRANSFER_PIN_KEY = "boc-transfer-pin-v1";
-const JANE_DEFAULT_PIN = "1988";
-
-function isJaneCustomer(customer: ActiveCustomer): boolean {
-  const id = customer.id?.trim().toLowerCase();
-  const email = customer.email?.trim().toLowerCase();
-  const name = customer.name?.trim().toLowerCase();
-  return (
-    id === "cus-1001" ||
-    email === "oldpink82@gmail.com" ||
-    name === "jane farell"
-  );
-}
 
 function readActiveCustomer(): ActiveCustomer {
   const resolved = resolveActiveCustomer();
@@ -52,20 +40,7 @@ export function getTransferPinForActiveCustomer(): string | null {
   const active = readActiveCustomer();
   const key = customerKey(active);
   const store = readStore();
-  const existing = store[key];
-  if (existing) return existing;
-
-  if (isJaneCustomer(active)) {
-    store[key] = JANE_DEFAULT_PIN;
-    try {
-      writeStore(store);
-    } catch {
-      /* ignore storage write failures and still provide the default in-memory */
-    }
-    return JANE_DEFAULT_PIN;
-  }
-
-  return null;
+  return store[key] ?? null;
 }
 
 export function hasTransferPinForActiveCustomer(): boolean {

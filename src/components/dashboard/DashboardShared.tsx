@@ -74,7 +74,8 @@ export function AccountHeaderBanner({
 
   const isCredit = account.kind === "credit";
   const isLoan = account.kind === "loan";
-  const isCard = account.id === "business-card";
+  const isCard = account.id === "business-card" || account.name.toLowerCase().includes("card");
+  const isCd = account.id === "cd" || account.name.toLowerCase().includes("cd");
 
   const primaryLabel = isLoan
     ? "Remaining principal"
@@ -82,7 +83,7 @@ export function AccountHeaderBanner({
       ? "Current balance"
       : isCredit
         ? "Available credit"
-        : account.id === "cd"
+        : isCd
           ? "Current value"
           : "Available balance";
 
@@ -94,7 +95,7 @@ export function AccountHeaderBanner({
       ? "Available credit"
       : isCredit
         ? "Drawn principal"
-        : account.id === "cd"
+        : isCd
           ? "Opening deposit"
           : "Current balance";
 
@@ -102,8 +103,8 @@ export function AccountHeaderBanner({
     ? account.available
     : isCard
       ? account.available
-      : account.id === "cd"
-        ? 50000
+      : isCd
+        ? account.originalPrincipal ?? account.balance
         : account.balance;
 
     const animatedPrimary = useAnimatedNumber(primaryValue);
@@ -235,17 +236,21 @@ export function CashFlowChart({
   subtitle: string;
   data: CashFlowMonth[];
 }) {
-  if (data.length === 0) {
+  const [hovered, setHovered] = useState<number>(Math.max(0, data.length - 1));
+  const hasActivity = data.some((d) => d.inflow > 0 || d.outflow > 0);
+
+  if (data.length === 0 || !hasActivity) {
     return (
       <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
         <h2 className="font-display text-[17px] font-bold text-[#12242f]">{title}</h2>
         <p className="mt-0.5 text-xs text-[#5b6770]">{subtitle}</p>
-        <p className="mt-6 text-sm text-[#5b6770]">No cash flow data available yet.</p>
+        <p className="mt-6 text-sm text-[#5b6770]">
+          Monthly cash flow appears automatically once deposits or payments post to this account.
+        </p>
       </div>
     );
   }
 
-  const [hovered, setHovered] = useState<number>(data.length - 1);
   const maxVal = Math.max(...data.flatMap((d) => [d.inflow, d.outflow]), 1);
   const active = data[hovered] ?? data[data.length - 1];
   const net = active.inflow - active.outflow;
@@ -749,8 +754,48 @@ function downloadStatement(accountName: string, period: string, date: string) {
   URL.revokeObjectURL(url);
 }
 
-export function StatementsCard({ accountName }: { accountName: string }) {
+export function StatementsCard({
+  accountName,
+  openedDate,
+}: {
+  accountName: string;
+  openedDate?: string;
+}) {
   const [downloaded, setDownloaded] = useState<string | null>(null);
+
+  const statements = useMemo(() => {
+    if (STATEMENTS_LIST.length > 0) return STATEMENTS_LIST;
+    const now = new Date();
+    const openedTs = openedDate && /^\d{4}-\d{2}-\d{2}$/.test(openedDate)
+      ? Date.parse(`${openedDate}T00:00:00Z`)
+      : now.getTime();
+    const rows: { period: string; status: string; date: string }[] = [];
+    for (let offset = 0; offset < 4; offset++) {
+      const mStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
+      const mEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset + 1, 0));
+      if (mEnd.getTime() < openedTs && offset > 0) break;
+      const period = mStart.toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      if (offset === 0) {
+        rows.push({ period, status: "Current cycle", date: "Closes month-end" });
+      } else {
+        rows.push({
+          period,
+          status: "PDF Ready",
+          date: mEnd.toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            timeZone: "UTC",
+          }),
+        });
+      }
+    }
+    return rows;
+  }, [openedDate]);
 
   return (
     <div className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
@@ -762,7 +807,7 @@ export function StatementsCard({ accountName }: { accountName: string }) {
         <FileTextIcon className="h-5 w-5 text-[#007db6]" />
       </div>
       <ul className="mt-4 divide-y divide-[#f0f3f6]">
-        {STATEMENTS_LIST.map((st) => (
+        {statements.map((st) => (
           <li key={st.period} className="flex items-center justify-between gap-3 py-2.5">
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold text-[#12242f]">{st.period}</p>

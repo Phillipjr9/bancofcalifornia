@@ -76,7 +76,7 @@ function writeLinkedExternalAccounts(accounts: LinkedExternalAccount[]): void {
   window.dispatchEvent(new Event("boc-external-accounts-updated"));
 }
 
-export function getLinkedExternalAccounts(): LinkedExternalAccount[] {
+export function getLinkedExternalAccounts(options?: { all?: boolean }): LinkedExternalAccount[] {
   try {
     const parsed = getCachedStateValue<LinkedExternalAccount[]>(EXTERNAL_ACCOUNTS_KEY, []);
     if (!Array.isArray(parsed)) return [];
@@ -94,7 +94,19 @@ export function getLinkedExternalAccounts(): LinkedExternalAccount[] {
       writeLinkedExternalAccounts(clean);
     }
 
-    return clean;
+    if (options?.all) {
+      return clean;
+    }
+
+    const active = resolveActiveCustomer();
+    if (!active.id && !active.email) return [];
+    return clean.filter((acc) => {
+      if (acc.customerId && active.id) return acc.customerId === active.id;
+      if (acc.customerEmail && active.email) {
+        return acc.customerEmail.toLowerCase() === active.email.toLowerCase();
+      }
+      return false;
+    });
   } catch {
     return [];
   }
@@ -142,7 +154,7 @@ export function addLinkedExternalAccount(input: {
 
   const customerMeta = readActiveCustomerMeta();
   const nowIso = new Date().toISOString();
-  const accounts = getLinkedExternalAccounts();
+  const allAccounts = getLinkedExternalAccounts({ all: true });
   const next: LinkedExternalAccount = {
     id: `ext-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     bank,
@@ -160,14 +172,15 @@ export function addLinkedExternalAccount(input: {
     updatedAt: nowIso,
   };
 
-  const updated = [next, ...accounts];
-  writeLinkedExternalAccounts(updated);
-  return { ok: true, accounts: updated };
+  const updatedAll = [next, ...allAccounts];
+  writeLinkedExternalAccounts(updatedAll);
+  const returned = input.customerId ? updatedAll : getLinkedExternalAccounts();
+  return { ok: true, accounts: returned };
 }
 
 export function verifyLinkedExternalAccount(accountId: string, reviewedBy?: string): LinkedExternalAccount[] {
   const nowIso = new Date().toISOString();
-  const accounts = getLinkedExternalAccounts();
+  const accounts = getLinkedExternalAccounts({ all: true });
   const updated = accounts.map((account) =>
     account.id === accountId
       ? {
@@ -188,7 +201,7 @@ export function revokeLinkedExternalAccount(
   options?: { reviewedBy?: string; reason?: string },
 ): LinkedExternalAccount[] {
   const nowIso = new Date().toISOString();
-  const accounts = getLinkedExternalAccounts();
+  const accounts = getLinkedExternalAccounts({ all: true });
   const updated = accounts.map((account) =>
     account.id === accountId
       ? {
@@ -204,9 +217,12 @@ export function revokeLinkedExternalAccount(
   return updated;
 }
 
-export function removeLinkedExternalAccount(accountId: string): LinkedExternalAccount[] {
-  const accounts = getLinkedExternalAccounts();
+export function removeLinkedExternalAccount(
+  accountId: string,
+  options?: { all?: boolean },
+): LinkedExternalAccount[] {
+  const accounts = getLinkedExternalAccounts({ all: true });
   const updated = accounts.filter((account) => account.id !== accountId);
   writeLinkedExternalAccounts(updated);
-  return updated;
+  return options?.all ? updated : getLinkedExternalAccounts();
 }

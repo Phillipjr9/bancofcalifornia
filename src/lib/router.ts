@@ -9,7 +9,8 @@ export type AccountId =
   | "business-savings"
   | "business-card"
   | "business-credit"
-  | "commercial-loan";
+  | "commercial-loan"
+  | (string & {});
 
 export type DashboardSection = "overview" | AccountId | "payments" | "settings";
 
@@ -86,8 +87,13 @@ function parse(hash: string): RouteState {
 
   if (clean.startsWith("dashboard")) {
     const sub = clean.replace(/^dashboard\/?/, "");
+    const isDynamicAccount =
+      sub.startsWith("admin-") ||
+      /^(checking|savings|cd|mortgage|business-checking|business-savings|business-card|business-credit|commercial-loan)-/.test(
+        sub,
+      );
     const section =
-      VALID_SECTIONS.includes(sub as DashboardSection) || sub.startsWith("admin-")
+      VALID_SECTIONS.includes(sub as DashboardSection) || isDynamicAccount
         ? (sub as DashboardSection)
         : "overview";
     return { page: "dashboard", section };

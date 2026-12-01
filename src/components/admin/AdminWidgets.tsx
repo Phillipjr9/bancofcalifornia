@@ -117,13 +117,24 @@ export function AreaChart({
   data: { month: string; deposits: number }[];
   format: (v: number) => string;
 }) {
+  if (data.length === 0) {
+    return (
+      <div className="flex h-[210px] items-center justify-center rounded-lg border border-dashed border-[#e2e7ec] bg-[#fbfcfd] text-[12px] text-[#7a8894]">
+        Deposit trend data appears once deposit accounts and ledger history are recorded.
+      </div>
+    );
+  }
   const w = 640;
   const h = 210;
   const pad = { l: 8, r: 8, t: 14, b: 26 };
-  const min = Math.min(...data.map((d) => d.deposits)) - 0.25;
-  const max = Math.max(...data.map((d) => d.deposits)) + 0.15;
-  const x = (i: number) => pad.l + (i / (data.length - 1)) * (w - pad.l - pad.r);
-  const y = (v: number) => pad.t + (1 - (v - min) / (max - min)) * (h - pad.t - pad.b);
+  const rawMin = Math.min(...data.map((d) => d.deposits));
+  const rawMax = Math.max(...data.map((d) => d.deposits));
+  const spread = Math.max(1, rawMax - rawMin);
+  const min = Math.max(0, rawMin - spread * 0.15);
+  const max = rawMax + spread * 0.15;
+  const denom = Math.max(1, data.length - 1);
+  const x = (i: number) => pad.l + (i / denom) * (w - pad.l - pad.r);
+  const y = (v: number) => pad.t + (1 - (v - min) / Math.max(1, max - min)) * (h - pad.t - pad.b);
   const line = data.map((d, i) => `${i === 0 ? "M" : "L"}${x(i)},${y(d.deposits)}`).join(" ");
   const area = `${line} L${x(data.length - 1)},${h - pad.b} L${x(0)},${h - pad.b} Z`;
 
@@ -150,7 +161,7 @@ export function AreaChart({
         <path d={area} fill="url(#adm-area)" />
         <path d={line} fill="none" stroke="#007db6" strokeWidth="2.5" strokeLinejoin="round" className="anim-chart-line" />
         {data.map((d, i) => (
-          <g key={d.month}>
+          <g key={`${d.month}-${i}`}>
             <circle cx={x(i)} cy={y(d.deposits)} r={i === data.length - 1 ? 4 : 2.5} fill="#007db6" />
             <text x={x(i)} y={h - 8} textAnchor="middle" fontSize="10" fill="#8a97a1">
               {d.month}
@@ -166,20 +177,27 @@ export function AreaChart({
 }
 
 export function VolumeBars({ data }: { data: { day: string; count: number; volume: number }[] }) {
-  const max = Math.max(...data.map((d) => d.count));
+  if (data.length === 0) {
+    return (
+      <div className="mt-3 flex h-[168px] items-center justify-center rounded-lg border border-dashed border-[#e2e7ec] bg-[#fbfcfd] text-[12px] text-[#7a8894]">
+        Daily transaction volume appears as ledger transactions post.
+      </div>
+    );
+  }
+  const max = Math.max(1, ...data.map((d) => d.count));
   return (
     <div className="flex h-[168px] items-end gap-3 pt-2">
       {data.map((d, i) => (
-        <div key={d.day} className="flex flex-1 flex-col items-center gap-1.5">
+        <div key={`${d.day}-${i}`} className="flex flex-1 flex-col items-center gap-1.5">
           <span className="text-[10px] font-bold tabular-nums text-[#51606c]">
-            {(d.count / 1000).toFixed(1)}k
+            {d.count >= 1000 ? `${(d.count / 1000).toFixed(1)}k` : String(d.count)}
           </span>
           <div
             className={`anim-grow w-full rounded-t-md ${
               i === data.length - 1 ? "bg-[#007db6]" : "bg-[#bcd9ea]"
             }`}
-            style={{ height: `${Math.max(10, (d.count / max) * 118)}px`, animationDelay: `${i * 60}ms` }}
-            title={`${d.count.toLocaleString()} transactions · $${d.volume}M`}
+            style={{ height: `${d.count === 0 ? 4 : Math.max(10, (d.count / max) * 118)}px`, animationDelay: `${i * 60}ms` }}
+            title={`${d.count.toLocaleString()} transactions · ${formatCurrency(d.volume)}`}
           />
           <span className="text-[10.5px] font-semibold text-[#7a8894]">{d.day}</span>
         </div>

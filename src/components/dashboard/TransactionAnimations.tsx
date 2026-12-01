@@ -269,7 +269,7 @@ function CheckDepositScene({
             <span className="font-mono text-xs font-extrabold text-[#007db6]">{amountLabel}</span>
           </div>
           <div className="mt-2 font-mono text-[9px] tracking-widest text-[#7a8894]">
-            ⑆122238200⑆ 004821 ⑈{checkNumber}⑈
+            ⑆122238200⑆ ⑈{checkNumber}⑈
           </div>
 
           {/* Animated Endorsed Stamp */}

@@ -3,6 +3,7 @@ import {
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { formatLedgerDateLabel, resolveActiveCustomer } from "../../lib/activeCustomer";
 import { CheckCircleIcon } from "../icons";
 import { LandmarkIcon, TransferIcon } from "./DashboardIcons";
 import { AccountHeaderBanner, StatementsCard, TransactionLedger } from "./DashboardShared";
@@ -17,12 +18,19 @@ export function BusinessCreditView({
   transactions: TransactionItem[];
   onOpenModal: (m: ActionModalKind) => void;
 }) {
-  const limit = account.creditLimit ?? 250000;
+  const limit = account.creditLimit && account.creditLimit > 0 ? account.creditLimit : Math.max(account.available + account.balance, 1);
   const drawn = account.balance;
   const available = account.available;
   const utilization = Math.min(100, (drawn / limit) * 100);
   const apr = account.apr ?? 7.25;
   const monthlyInterest = (drawn * (apr / 100)) / 12;
+  const borrowerName = account.entityName || resolveActiveCustomer().name || "Borrower";
+  const maturityLabel = account.maturityDate ? formatLedgerDateLabel(account.maturityDate) : "Annual Review";
+  const nextDue = (() => {
+    const now = new Date();
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 15));
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  })();
 
   return (
     <div className="space-y-6">
@@ -30,9 +38,9 @@ export function BusinessCreditView({
         account={account}
         accentLabel="Commercial Revolving Credit Line"
         rightStats={[
-          { label: "Total Credit Limit", value: formatCurrency(limit), sub: "Maturity Dec 31, 2027" },
+          { label: "Total Credit Limit", value: formatCurrency(limit), sub: `Renewal · ${maturityLabel}` },
           { label: "Current APR", value: `${apr.toFixed(2)}%`, sub: "Prime + 0.50% Variable" },
-          { label: "Next Interest Due", value: formatCurrency(monthlyInterest), sub: "Auto-draft Mar 15, 2026" },
+          { label: "Next Interest Due", value: formatCurrency(monthlyInterest), sub: drawn > 0 ? `Due ${nextDue}` : "No drawn balance" },
         ]}
         actions={
           <>
@@ -57,9 +65,7 @@ export function BusinessCreditView({
       />
 
       <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
-        {/* Left: Utilization Bar + Draw/Repayment Ledger */}
         <div className="space-y-6">
-          {/* Credit Facility Utilization Panel */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-6 shadow-xs">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -125,9 +131,7 @@ export function BusinessCreditView({
           />
         </div>
 
-        {/* Right: Covenant Status + Statements */}
         <div className="space-y-6">
-          {/* Loan Terms & Covenants */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
               Facility Compliance
@@ -138,7 +142,7 @@ export function BusinessCreditView({
             <dl className="mt-4 divide-y divide-[#edf1f4] text-xs">
               <div className="flex justify-between py-2.5">
                 <dt className="text-[#5b6770]">Borrower Entity</dt>
-                <dd className="font-bold text-[#011a29]">Golden Coast Provisions LLC</dd>
+                <dd className="font-bold text-[#011a29]">{borrowerName}</dd>
               </div>
               <div className="flex justify-between py-2.5">
                 <dt className="text-[#5b6770]">Rate Index</dt>
@@ -146,24 +150,18 @@ export function BusinessCreditView({
               </div>
               <div className="flex justify-between py-2.5">
                 <dt className="text-[#5b6770]">Maturity / Renewal</dt>
-                <dd className="font-bold text-[#011a29]">Dec 31, 2027</dd>
+                <dd className="font-bold text-[#011a29]">{maturityLabel}</dd>
               </div>
               <div className="flex justify-between py-2.5">
-                <dt className="text-[#5b6770]">Annual 30-Day Clean-Down</dt>
+                <dt className="text-[#5b6770]">Facility Status</dt>
                 <dd className="inline-flex items-center gap-1 font-bold text-[#16794a]">
-                  <CheckCircleIcon className="h-3.5 w-3.5" /> Satisfied
-                </dd>
-              </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#5b6770]">Debt Service Coverage</dt>
-                <dd className="inline-flex items-center gap-1 font-bold text-[#16794a]">
-                  <CheckCircleIcon className="h-3.5 w-3.5" /> 2.4x (Min 1.25x)
+                  <CheckCircleIcon className="h-3.5 w-3.5" /> In Good Standing
                 </dd>
               </div>
             </dl>
           </div>
 
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
         </div>
       </div>
     </div>

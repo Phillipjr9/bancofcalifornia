@@ -312,7 +312,7 @@ export function SecuritySettingsView({
               Security, Alerts & Linked Accounts
             </h1>
             <p className="mt-1 text-xs text-[#5b6770]">
-              Applies across your Personal and Golden Coast Provisions LLC commercial accounts.
+              Applies across your {profileName || "Banc of California"} profile and eligible accounts.
             </p>
           </div>
           <button

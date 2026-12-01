@@ -1,18 +1,18 @@
 import { BancCard } from "./BancCard";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   formatCurrency,
-  PERSONAL_CASHFLOW,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
-import { resolveActiveCustomer } from "../../lib/activeCustomer";
+import { buildRollingCashFlow, parseLedgerTimestamp, resolveActiveCustomer } from "../../lib/activeCustomer";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
   setCachedStateValue,
   syncKeyToDatabase,
 } from "../../lib/dbSync";
+import { navigate } from "../../lib/router";
 import { CalendarIcon, CardIcon, LockKeyIcon, ShieldIcon } from "../icons";
 import {
   GlobeIcon,
@@ -100,6 +100,22 @@ export function PersonalCheckingView({
 
   const pendingTransactions = transactions.filter((t) => t.accountId === account.id && t.status === "Pending");
   const pendingTotal = pendingTransactions.reduce((sum, t) => sum + t.amount, 0);
+  const cashFlow = useMemo(() => buildRollingCashFlow(transactions, [account.id]), [transactions, account.id]);
+  const scheduledBills = useMemo(() => {
+    const raw = getCachedStateValue<
+      { id: string; payeeName: string; fromId: string; amount: number; date: string; frequency: string }[]
+    >("boc-billpay-scheduled-v1", []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((s) => s.fromId === account.id);
+  }, [account.id, transactions]);
+  const last4Digits = account.mask.replace(/\D/g, "").slice(-4) || account.fullAccountNumber.replace(/\D/g, "").slice(-4) || "0000";
+  const cardExpiry = useMemo(() => {
+    const base = account.openedDate ? parseLedgerTimestamp(account.openedDate) : Date.now();
+    const d = new Date(base || Date.now());
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const yy = String((d.getUTCFullYear() + 4) % 100).padStart(2, "0");
+    return `${mm}/${yy}`;
+  }, [account.openedDate]);
 
   return (
     <div className="space-y-6">
@@ -148,12 +164,12 @@ export function PersonalCheckingView({
         <div className="space-y-6">
           <CashFlowChart
             title="Personal Inflows vs. Monthly Spending"
-            subtitle="Rolling 6-month checking activity · Essential Checking •••• 4821"
-            data={PERSONAL_CASHFLOW}
+            subtitle={`Rolling 6-month checking activity · ${account.name} ${account.mask}`}
+            data={cashFlow}
           />
 
           <TransactionLedger
-            title="Essential Checking Activity"
+            title={`${account.name} Activity`}
             transactions={transactions}
             accountMask={account.mask}
           />
@@ -185,8 +201,8 @@ export function PersonalCheckingView({
             <div className="mt-4">
               <BancCard
                 holder={holderName}
-                last4={account.mask.replace(/\D/g, "").slice(-4) || "4821"}
-                expiry="08/29"
+                last4={last4Digits}
+                expiry={cardExpiry}
                 frozen={cardFrozen}
                 productLabel="debit"
               />
@@ -255,34 +271,38 @@ export function PersonalCheckingView({
               </div>
               <CalendarIcon className="h-5 w-5 text-[#007db6]" />
             </div>
-            <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
-              {[
-                { name: "Cox Fiber Internet", date: "Mar 03, 2026", amount: 89.99 },
-                { name: "Auto-Save to Savings •••• 7104", date: "Mar 11, 2026", amount: 1500.0 },
-                { name: "Pacific Coast Mortgage", date: "Mar 20, 2026", amount: 3250.0 },
-              ].map((bill) => (
-                <li key={bill.name} className="flex items-center justify-between py-2.5">
-                  <div>
-                    <p className="font-bold text-[#011a29]">{bill.name}</p>
-                    <p className="text-[10.5px] text-[#5b6770]">{bill.date} · AutoPay</p>
-                  </div>
-                  <span className="font-extrabold tabular-nums text-[#011a29]">
-                    {formatCurrency(bill.amount)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {scheduledBills.length === 0 ? (
+              <p className="mt-4 rounded-sm border border-dashed border-[#dce3e8] bg-[#f8fafb] px-3.5 py-4 text-xs text-[#5b6770]">
+                No upcoming scheduled bills for {account.shortName}. Schedule a bill payment in Bill Pay.
+              </p>
+            ) : (
+              <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
+                {scheduledBills.map((bill) => (
+                  <li key={bill.id} className="flex items-center justify-between py-2.5">
+                    <div>
+                      <p className="font-bold text-[#011a29]">{bill.payeeName}</p>
+                      <p className="text-[10.5px] text-[#5b6770]">
+                        {bill.date} · {bill.frequency}
+                      </p>
+                    </div>
+                    <span className="font-extrabold tabular-nums text-[#011a29]">
+                      {formatCurrency(bill.amount)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "zelle", accountId: "checking" })}
+              onClick={() => navigate("#/dashboard/payments")}
               className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-sm border border-[#cfd8de] py-2 text-[11px] font-extrabold uppercase tracking-wider text-[#007db6] transition-colors hover:border-[#007db6] hover:bg-[#eef7fb]"
             >
               <SendIcon className="h-3.5 w-3.5" />
-              Schedule One-Time Payment
+              Schedule Payment in Bill Pay
             </button>
           </div>
 
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
 
           <div className="flex items-start gap-3 rounded-sm border border-[#d6e9f2] bg-[#eef7fb] p-4 text-[11px] text-[#2c5266]">
             <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#007db6]" />

@@ -29,9 +29,18 @@ const DEFAULT_WELCOME_MESSAGE: SecureMessage = {
   body: "Welcome to Banc of California Secure Messaging. All account balances, external transfers, and ledger history are synced across your devices.",
 };
 
-export function loadSecureMessages(): SecureMessage[] {
+export function loadSecureMessages(options?: { all?: boolean }): SecureMessage[] {
   const cached = getCachedStateValue<SecureMessage[]>(SECURE_MESSAGES_KEY, []);
-  return Array.isArray(cached) && cached.length > 0 ? cached : [DEFAULT_WELCOME_MESSAGE];
+  const list = Array.isArray(cached) ? cached : [];
+  if (options?.all) {
+    return list;
+  }
+  const active = resolveActiveCustomer();
+  const filtered = list.filter((m) => {
+    if (!m.customerId) return true;
+    return Boolean(active.id && m.customerId === active.id);
+  });
+  return filtered.length > 0 ? filtered : [DEFAULT_WELCOME_MESSAGE];
 }
 
 export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -67,11 +76,11 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
 
   if (!open) return null;
 
-  const persistMessages = (next: SecureMessage[]) => {
-    setMessages(next);
-    if (setCachedStateValue(SECURE_MESSAGES_KEY, next) || hasHydrationAttempted()) {
-      syncKeyToDatabase(SECURE_MESSAGES_KEY, next);
+  const persistAllMessages = (allNext: SecureMessage[]) => {
+    if (setCachedStateValue(SECURE_MESSAGES_KEY, allNext) || hasHydrationAttempted()) {
+      syncKeyToDatabase(SECURE_MESSAGES_KEY, allNext);
     }
+    setMessages(loadSecureMessages());
     window.dispatchEvent(new Event("boc-messages-updated"));
   };
 
@@ -92,14 +101,15 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
       customerId: active.id,
       customerName: active.name,
     };
-    const nextAfterUser = [...messages, userMsg];
-    persistMessages(nextAfterUser);
+    const existingAll = loadSecureMessages({ all: true });
+    const nextAfterUser = [...existingAll, userMsg];
+    persistAllMessages(nextAfterUser);
     setDraft("");
     setSentFlash(true);
     setTimeout(() => setSentFlash(false), 2400);
 
     setTimeout(() => {
-      const latest = loadSecureMessages();
+      const latestAll = loadSecureMessages({ all: true });
       const autoReply: SecureMessage = {
         id: `m-auto-${Date.now()}`,
         from: "team",
@@ -109,8 +119,7 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
         customerId: active.id,
         customerName: active.name,
       };
-      const withReply = [...latest, autoReply];
-      persistMessages(withReply);
+      persistAllMessages([...latestAll, autoReply]);
     }, 1200);
   };
 
