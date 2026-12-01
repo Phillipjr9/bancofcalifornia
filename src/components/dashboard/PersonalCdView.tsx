@@ -1,14 +1,23 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   formatCurrency,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { formatLedgerDateLabel } from "../../lib/activeCustomer";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../../lib/dbSync";
 import { CalendarIcon, CheckCircleIcon, ShieldIcon } from "../icons";
 import { ClockIcon, TrendingUpIcon } from "./DashboardIcons";
 import { AccountHeaderBanner, StatementsCard, TransactionLedger } from "./DashboardShared";
 
 type MaturityOption = "auto-renew" | "payout-all" | "payout-interest";
+
+const CD_MATURITY_PLAN_KEY = "boc-cd-maturity-plan-v1";
 
 export function PersonalCdView({
   account,
@@ -17,18 +26,45 @@ export function PersonalCdView({
   account: AccountRecord;
   transactions: TransactionItem[];
 }) {
-  const [maturityPlan, setMaturityPlan] = useState<MaturityOption>("auto-renew");
+  const [maturityPlan, setMaturityPlan] = useState<MaturityOption>(() =>
+    getCachedStateValue<MaturityOption>(CD_MATURITY_PLAN_KEY, "auto-renew"),
+  );
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const originalDeposit = 50000;
-  const accruedToDate = account.balance - originalDeposit;
+  useEffect(() => {
+    const refresh = () => {
+      setMaturityPlan(getCachedStateValue<MaturityOption>(CD_MATURITY_PLAN_KEY, "auto-renew"));
+    };
+    window.addEventListener("boc-db-hydrated", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
   const apy = account.apy ?? 4.1;
-  const projectedMaturityValue = originalDeposit * (1 + apy / 100);
-  const remainingInterest = Math.max(0, projectedMaturityValue - account.balance);
-  const earlyPenalty = originalDeposit * (apy / 100) * (90 / 365); // 90 days simple interest
+  const originalDeposit =
+    account.originalPrincipal && account.originalPrincipal > 0
+      ? account.originalPrincipal
+      : Math.round((account.balance / (1 + (apy / 100) * (195 / 365))) * 100) / 100;
+  const accruedToDate = Math.max(0, Math.round((account.balance - originalDeposit) * 100) / 100);
+  const projectedMaturityValue = Math.round(originalDeposit * (1 + apy / 100) * 100) / 100;
+  const remainingInterest = Math.max(0, Math.round((projectedMaturityValue - account.balance) * 100) / 100);
+  const earlyPenalty = Math.round(originalDeposit * (apy / 100) * (90 / 365) * 100) / 100;
+  const maturityLabel = account.maturityDate ? formatLedgerDateLabel(account.maturityDate) : "Aug 15, 2027";
+  const openedLabel = account.openedDate ? formatLedgerDateLabel(account.openedDate) : "Aug 15, 2026";
+  const todayFormatted = new Date().toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 
   const savePlan = (next: MaturityOption) => {
     setMaturityPlan(next);
+    if (setCachedStateValue(CD_MATURITY_PLAN_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(CD_MATURITY_PLAN_KEY, next);
+    }
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2200);
   };
@@ -42,7 +78,7 @@ export function PersonalCdView({
         rightStats={[
           { label: "Locked Rate", value: `${apy.toFixed(2)}% APY*`, sub: "Guaranteed until maturity" },
           { label: "Interest Earned", value: `+${formatCurrency(accruedToDate)}`, sub: "Compounded quarterly" },
-          { label: "Maturity Date", value: account.maturityDate ?? "Aug 15, 2026", sub: "170 days remaining" },
+          { label: "Maturity Date", value: maturityLabel, sub: "170 days remaining" },
         ]}
         actions={
           <div className="flex flex-wrap items-center gap-3">
@@ -55,7 +91,7 @@ export function PersonalCdView({
             </a>
             <span className="inline-flex items-center gap-1.5 rounded-sm border border-[#dbe3e9] bg-[#f4f6f8] px-3.5 py-2 text-[11px] font-semibold text-[#51606c]">
               <ClockIcon className="h-4 w-4 text-[#fcb900]" />
-              10-Day Grace Period Starts Aug 15, 2026
+              10-Day Grace Period Starts {maturityLabel}
             </span>
           </div>
         }
@@ -89,9 +125,9 @@ export function PersonalCdView({
             </div>
 
             <div className="mt-2 flex justify-between text-[11px] font-semibold text-[#5b6770]">
-              <span>Opened Aug 15, 2025</span>
-              <span>Today · Feb 26, 2026</span>
-              <span className="font-bold text-[#011a29]">Matures Aug 15, 2026</span>
+              <span>Opened {openedLabel}</span>
+              <span>Today · {todayFormatted}</span>
+              <span className="font-bold text-[#011a29]">Matures {maturityLabel}</span>
             </div>
 
             <div className="mt-6 grid gap-4 sm:grid-cols-3">
@@ -136,7 +172,7 @@ export function PersonalCdView({
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
-                  Aug 15, 2026 Disposition
+                  {maturityLabel} Disposition
                 </p>
                 <h3 className="mt-0.5 font-display text-base font-extrabold text-[#011a29]">
                   Maturity Instructions
@@ -156,12 +192,12 @@ export function PersonalCdView({
                   {
                     id: "payout-interest",
                     title: "Renew Principal, Payout Interest",
-                    desc: "Keep $50,000 in a new CD; transfer earned interest to Checking •••• 4821.",
+                    desc: `Keep ${formatCurrency(originalDeposit)} in a new CD; transfer earned interest to your checking account.`,
                   },
                   {
                     id: "payout-all",
                     title: "Close & Transfer Full Proceeds",
-                    desc: "Deposit principal + interest into High-Yield Savings •••• 7104 at maturity.",
+                    desc: "Deposit principal + interest into High-Yield Savings at maturity.",
                   },
                 ] as const
               ).map((opt) => {

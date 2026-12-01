@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
-import { syncKeyToDatabase } from "../lib/dbSync";
+import { localIsoDate } from "../lib/activeCustomer";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  hydrateFromDatabase,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../lib/dbSync";
 import {
   ArrowLeftIcon,
   ArrowRight,
@@ -128,13 +135,16 @@ export function OpenAccount() {
     }
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const e2: Errors = {};
     if (!agreeTerms) e2.terms = "Please acknowledge the account application disclosure.";
     if (!agreeEsign) e2.esign = "Please accept the electronic records consent to continue.";
     setErrors(e2);
     if (Object.keys(e2).length === 0) {
+      if (!hasHydrationAttempted()) {
+        await hydrateFromDatabase();
+      }
       const random = Math.random().toString(36).slice(2, 7).toUpperCase();
       setReference(`APP-${new Date().getFullYear()}-${random}`);
       // Hand off to the dashboard so it can greet the new account holder.
@@ -145,23 +155,32 @@ export function OpenAccount() {
           "business-checking": "business-checking",
           "business-lending": "business-credit",
         };
-        localStorage.setItem(
-          "boc-demo-just-opened",
-          JSON.stringify({
-            productName: selected.name,
-            section: sectionByProduct[product] ?? "checking",
-            firstName: fields.firstName,
-            ts: Date.now(),
-          }),
-        );
+        try {
+          localStorage.setItem(
+            "boc-demo-just-opened",
+            JSON.stringify({
+              productName: selected.name,
+              section: sectionByProduct[product] ?? "checking",
+              firstName: fields.firstName,
+              ts: Date.now(),
+            }),
+          );
+        } catch {
+          /* ignore */
+        }
 
         // Register the new applicant so they appear in Admin Console & can sign in
         const fullName = `${fields.firstName.trim()} ${fields.lastName.trim()}`.trim();
-        const rawCust = localStorage.getItem("banc-admin:customers-v2");
-        const existing = rawCust ? (JSON.parse(rawCust) as unknown[]) : [];
+        const ownerName = isBusiness && fields.businessName.trim() ? fields.businessName.trim() : fullName;
+        const existing = getCachedStateValue<{ id?: string }[]>("banc-admin:customers-v2", []);
+        const maxNumericId = (Array.isArray(existing) ? existing : []).reduce((max, c) => {
+          const match = typeof c?.id === "string" ? /^CUS-(\d+)$/.exec(c.id) : null;
+          const num = match ? Number.parseInt(match[1], 10) : 0;
+          return num > max ? num : max;
+        }, 1000);
         const newRecord = {
-          id: `CUS-${1000 + existing.length + 1}`,
-          name: isBusiness && fields.businessName.trim() ? fields.businessName.trim() : fullName,
+          id: `CUS-${maxNumericId + 1}`,
+          name: ownerName,
           segment: isBusiness ? "Business" : "Personal",
           email: fields.email.trim(),
           username: fields.email.trim().split("@")[0],
@@ -174,13 +193,49 @@ export function OpenAccount() {
           kyc: "Pending",
           status: "Active",
         };
-        const updatedCustomers = [newRecord, ...existing];
-        localStorage.setItem("banc-admin:customers-v2", JSON.stringify(updatedCustomers));
-        localStorage.setItem(
-          "boc-active-customer",
-          JSON.stringify({ id: newRecord.id, name: newRecord.name, email: newRecord.email }),
-        );
+        const updatedCustomers = [newRecord, ...(Array.isArray(existing) ? existing : [])];
+        setCachedStateValue("banc-admin:customers-v2", updatedCustomers);
+        try {
+          localStorage.setItem(
+            "boc-active-customer",
+            JSON.stringify({ id: newRecord.id, name: newRecord.name, email: newRecord.email }),
+          );
+        } catch {
+          /* ignore */
+        }
         syncKeyToDatabase("banc-admin:customers-v2", updatedCustomers);
+
+        // Provision the applied account in boc-accounts-v2 if not already present so the dashboard opens directly
+        const targetId = sectionByProduct[product] ?? "checking";
+        const existingAccts = getCachedStateValue<{ id?: string }[]>("boc-accounts-v2", []);
+        if (!Array.isArray(existingAccts) || !existingAccts.some((a) => a.id === targetId)) {
+          const isCreditProduct = product === "business-lending";
+          const newAccountRecord = {
+            id: targetId,
+            group: isBusiness ? "business" : "personal",
+            kind: isCreditProduct ? "credit" : "deposit",
+            name: selected.name,
+            shortName: selected.name,
+            subtitle: `${ownerName} · Banc of California`,
+            mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
+            fullAccountNumber: `4028${Math.floor(100000 + Math.random() * 900000)}`,
+            routingNumber: "122238200",
+            balance: 0,
+            available: isCreditProduct ? 50000 : 0,
+            creditLimit: isCreditProduct ? 50000 : undefined,
+            apy: product === "personal-savings" ? 3.85 : undefined,
+            apr: isCreditProduct ? 7.25 : undefined,
+            status: "Active",
+            entityName: ownerName,
+            openedDate: localIsoDate(),
+            monthlyFee: product === "business-checking" ? "$15.00 / mo" : "$0.00 / mo",
+          };
+          const updatedAccts = Array.isArray(existingAccts)
+            ? [...existingAccts, newAccountRecord]
+            : [newAccountRecord];
+          setCachedStateValue("boc-accounts-v2", updatedAccts);
+          syncKeyToDatabase("boc-accounts-v2", updatedAccts);
+        }
       } catch {
         /* storage unavailable */
       }

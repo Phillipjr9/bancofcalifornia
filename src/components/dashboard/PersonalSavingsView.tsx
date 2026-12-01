@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   formatCurrency,
   INITIAL_SAVINGS_GOALS,
@@ -6,10 +6,19 @@ import {
   type SavingsGoal,
   type TransactionItem,
 } from "../../data/dashboardData";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../../lib/dbSync";
 import { PiggyIcon, ShieldIcon } from "../icons";
 import { PlusIcon, RefreshIcon, TransferIcon, TrendingUpIcon } from "./DashboardIcons";
 import { AccountHeaderBanner, StatementsCard, TransactionLedger } from "./DashboardShared";
 import type { ActionModalKind } from "./TransferModal";
+
+const SAVINGS_GOALS_KEY = "boc-savings-goals-v1";
+const SAVINGS_PREFS_KEY = "boc-savings-prefs-v1";
 
 export function PersonalSavingsView({
   account,
@@ -20,7 +29,9 @@ export function PersonalSavingsView({
   transactions: TransactionItem[];
   onOpenModal: (m: ActionModalKind) => void;
 }) {
-  const [goals, setGoals] = useState<SavingsGoal[]>(INITIAL_SAVINGS_GOALS);
+  const [goals, setGoals] = useState<SavingsGoal[]>(() =>
+    getCachedStateValue<SavingsGoal[]>(SAVINGS_GOALS_KEY, INITIAL_SAVINGS_GOALS),
+  );
   const [addingGoal, setAddingGoal] = useState(false);
   const [newName, setNewName] = useState("");
   const [newTarget, setNewTarget] = useState("15000");
@@ -30,27 +41,59 @@ export function PersonalSavingsView({
   const [months, setMonths] = useState(24);
 
   // Auto-save toggles
-  const [monthlyAutoSave, setMonthlyAutoSave] = useState(true);
-  const [roundUps, setRoundUps] = useState(true);
+  const initialPrefs = getCachedStateValue<{ monthlyAutoSave?: boolean; roundUps?: boolean }>(
+    SAVINGS_PREFS_KEY,
+    {},
+  );
+  const [monthlyAutoSave, setMonthlyAutoSave] = useState(initialPrefs.monthlyAutoSave !== false);
+  const [roundUps, setRoundUps] = useState(initialPrefs.roundUps !== false);
+
+  useEffect(() => {
+    const refresh = () => {
+      setGoals(getCachedStateValue<SavingsGoal[]>(SAVINGS_GOALS_KEY, INITIAL_SAVINGS_GOALS));
+      const prefs = getCachedStateValue<{ monthlyAutoSave?: boolean; roundUps?: boolean }>(
+        SAVINGS_PREFS_KEY,
+        {},
+      );
+      setMonthlyAutoSave(prefs.monthlyAutoSave !== false);
+      setRoundUps(prefs.roundUps !== false);
+    };
+    window.addEventListener("boc-db-hydrated", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  const persistPrefs = (nextMonthly: boolean, nextRoundUps: boolean) => {
+    setMonthlyAutoSave(nextMonthly);
+    setRoundUps(nextRoundUps);
+    const payload = { monthlyAutoSave: nextMonthly, roundUps: nextRoundUps };
+    if (setCachedStateValue(SAVINGS_PREFS_KEY, payload) || hasHydrationAttempted()) {
+      syncKeyToDatabase(SAVINGS_PREFS_KEY, payload);
+    }
+  };
 
   const apy = account.apy ?? 3.85;
   const monthlyRate = apy / 100 / 12;
 
   // Compound interest projection
-  let projected = account.balance;
+  const startingPrincipal = Math.max(0, account.balance);
+  let projected = startingPrincipal;
   for (let m = 0; m < months; m++) {
     projected = (projected + monthlyDeposit) * (1 + monthlyRate);
   }
   const totalPrincipalAdded = monthlyDeposit * months;
-  const projectedInterest = projected - account.balance - totalPrincipalAdded;
-  const annualYieldEstimate = account.balance * (apy / 100);
+  const projectedInterest = Math.max(0, projected - startingPrincipal - totalPrincipalAdded);
+  const annualYieldEstimate = Math.max(0, account.balance) * (apy / 100);
 
   const addGoal = (e: FormEvent) => {
     e.preventDefault();
     const targetNum = Number.parseFloat(newTarget);
     if (!newName.trim() || Number.isNaN(targetNum) || targetNum <= 0) return;
-    setGoals((prev) => [
-      ...prev,
+    const nextGoals: SavingsGoal[] = [
+      ...goals,
       {
         id: `g-${Date.now()}`,
         name: newName.trim(),
@@ -59,7 +102,11 @@ export function PersonalSavingsView({
         targetDate: "Dec 2027",
         monthlyAuto: 250,
       },
-    ]);
+    ];
+    setGoals(nextGoals);
+    if (setCachedStateValue(SAVINGS_GOALS_KEY, nextGoals) || hasHydrationAttempted()) {
+      syncKeyToDatabase(SAVINGS_GOALS_KEY, nextGoals);
+    }
     setNewName("");
     setNewTarget("15000");
     setAddingGoal(false);
@@ -295,7 +342,7 @@ export function PersonalSavingsView({
                   type="button"
                   role="switch"
                   aria-checked={monthlyAutoSave}
-                  onClick={() => setMonthlyAutoSave(!monthlyAutoSave)}
+                  onClick={() => persistPrefs(!monthlyAutoSave, roundUps)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                     monthlyAutoSave ? "bg-[#007db6]" : "bg-[#c6d1d8]"
                   }`}
@@ -317,7 +364,7 @@ export function PersonalSavingsView({
                   type="button"
                   role="switch"
                   aria-checked={roundUps}
-                  onClick={() => setRoundUps(!roundUps)}
+                  onClick={() => persistPrefs(monthlyAutoSave, !roundUps)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                     roundUps ? "bg-[#007db6]" : "bg-[#c6d1d8]"
                   }`}
@@ -337,7 +384,7 @@ export function PersonalSavingsView({
           <div className="flex items-start gap-3 rounded-sm border border-[#d6e9f2] bg-[#eef7fb] p-4 text-[11px] text-[#2c5266]">
             <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#007db6]" />
             <span>
-              *APY is provided for account planning. Balances up to $250,000 per depositor are
+              *APY is provided for account planning. Balances up to $250,000 per depositor are insured by the FDIC.
             </span>
           </div>
         </div>

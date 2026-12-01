@@ -17,6 +17,7 @@ export type AdminSection =
   | "overview"
   | "customers"
   | "accounts"
+  | "external-accounts"
   | "approvals"
   | "cards"
   | "rates"
@@ -50,6 +51,7 @@ const VALID_ADMIN_SECTIONS: AdminSection[] = [
   "overview",
   "customers",
   "accounts",
+  "external-accounts",
   "approvals",
   "cards",
   "rates",

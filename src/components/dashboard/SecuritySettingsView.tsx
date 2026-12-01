@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatCurrency } from "../../data/dashboardData";
-import { syncKeyToDatabase } from "../../lib/dbSync";
+import { resolveActiveCustomer, resolveSessionLocationLabel } from "../../lib/activeCustomer";
+import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "../../lib/dbSync";
 import {
   addLinkedExternalAccount,
   EXTERNAL_ACCOUNTS_KEY,
@@ -8,6 +9,7 @@ import {
   removeLinkedExternalAccount,
   type LinkedExternalAccount,
 } from "../../lib/externalAccounts";
+import type { ActionModalKind } from "./TransferModal";
 import { updateTransferPinForActiveCustomer } from "../../lib/transferPin";
 import { CheckCircleIcon, LockKeyIcon, ShieldIcon } from "../icons";
 import { BellRingIcon, LandmarkIcon, SettingsGearIcon } from "./DashboardIcons";
@@ -21,61 +23,50 @@ type CustomerRecord = {
   city?: string;
 };
 
-export function SecuritySettingsView() {
-  const [activeCustomer] = useState(() => {
-    try {
-      const raw = window.localStorage.getItem("boc-active-customer");
-      if (!raw) return { name: "Account Holder", email: "" };
-      const parsed = JSON.parse(raw) as { id?: string; name?: string; email?: string };
-      return {
-        id: parsed.id,
-        name: parsed.name || "Account Holder",
-        email: parsed.email || "",
-      };
-    } catch {
-      return { name: "Account Holder", email: "" };
-    }
-  });
+const SECURITY_SETTINGS_KEY = "boc-demo-security-v1";
 
-  const [matchedCustomer] = useState<CustomerRecord | null>(() => {
-    try {
-      const raw = window.localStorage.getItem("banc-admin:customers-v2");
-      if (!raw) return null;
-      const list = JSON.parse(raw) as CustomerRecord[];
-      if (!Array.isArray(list)) return null;
-      const lowerEmail = activeCustomer.email?.toLowerCase();
-      const lowerName = activeCustomer.name?.toLowerCase();
-      return (
-        list.find(
-          (c) =>
-            (activeCustomer.id && c.id === activeCustomer.id) ||
-            (lowerEmail && c.email?.toLowerCase() === lowerEmail) ||
-            (lowerName && c.name?.toLowerCase() === lowerName),
-        ) ?? null
-      );
-    } catch {
-      return null;
-    }
-  });
-
-  const [profileName, setProfileName] = useState(matchedCustomer?.name || activeCustomer.name || "");
-  const [profileEmail, setProfileEmail] = useState(matchedCustomer?.email || activeCustomer.email || "");
-  const [profileUsername, setProfileUsername] = useState(
-    matchedCustomer?.username || matchedCustomer?.email || activeCustomer.email || "",
+function findMatchedCustomer(active: { id?: string; name?: string; email?: string }): CustomerRecord | null {
+  const list = getCachedStateValue<CustomerRecord[]>("banc-admin:customers-v2", []);
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const lowerEmail = active.email?.toLowerCase();
+  const lowerName = active.name?.toLowerCase();
+  return (
+    list.find(
+      (c) =>
+        (active.id && c.id === active.id) ||
+        (lowerEmail && c.email?.toLowerCase() === lowerEmail) ||
+        (lowerName && c.name?.toLowerCase() === lowerName),
+    ) ?? null
   );
-  const [profilePhone, setProfilePhone] = useState(matchedCustomer?.phone || "");
-  const [profileCity, setProfileCity] = useState(matchedCustomer?.city || "");
+}
+
+export function SecuritySettingsView({
+  onOpenModal,
+}: {
+  onOpenModal?: (modal: ActionModalKind) => void;
+}) {
+  const [activeCustomer, setActiveCustomer] = useState(() => {
+    const resolved = resolveActiveCustomer();
+    return {
+      id: resolved.id,
+      name: resolved.name || "Account Holder",
+      email: resolved.email || "",
+    };
+  });
+
+  const initialMatched = findMatchedCustomer(activeCustomer);
+  const [profileName, setProfileName] = useState(initialMatched?.name || activeCustomer.name || "");
+  const [profileEmail, setProfileEmail] = useState(initialMatched?.email || activeCustomer.email || "");
+  const [profileUsername, setProfileUsername] = useState(
+    initialMatched?.username || initialMatched?.email || activeCustomer.email || "",
+  );
+  const [profilePhone, setProfilePhone] = useState(initialMatched?.phone || "");
+  const [profileCity, setProfileCity] = useState(initialMatched?.city || "");
+  const [profileDirty, setProfileDirty] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [profileError, setProfileError] = useState("");
 
-  const [stored] = useState(() => {
-    try {
-      const raw = localStorage.getItem("boc-demo-security-v1");
-      return raw ? (JSON.parse(raw) as Record<string, boolean | number>) : {};
-    } catch {
-      return {};
-    }
-  });
+  const stored = getCachedStateValue<Record<string, boolean | number>>(SECURITY_SETTINGS_KEY, {});
   const [passkeyEnabled, setPasskeyEnabled] = useState(stored.passkeyEnabled !== false);
   const [hardwareToken, setHardwareToken] = useState(stored.hardwareToken !== false);
   const [wireDualControl, setWireDualControl] = useState(stored.wireDualControl !== false);
@@ -103,6 +94,57 @@ export function SecuritySettingsView() {
   const [externalLinkError, setExternalLinkError] = useState("");
   const [externalLinkSaved, setExternalLinkSaved] = useState(false);
 
+  useEffect(() => {
+    const refreshAll = () => {
+      setLinkedExternalAccounts(getLinkedExternalAccounts());
+      const resolved = resolveActiveCustomer();
+      const nextActive = {
+        id: resolved.id,
+        name: resolved.name || "Account Holder",
+        email: resolved.email || "",
+      };
+      setActiveCustomer(nextActive);
+      const matched = findMatchedCustomer(nextActive);
+      if (!profileDirty) {
+        setProfileName(matched?.name || nextActive.name || "");
+        setProfileEmail(matched?.email || nextActive.email || "");
+        setProfileUsername(matched?.username || matched?.email || nextActive.email || "");
+        setProfilePhone(matched?.phone || "");
+        setProfileCity(matched?.city || "");
+      }
+      const nextSec = getCachedStateValue<Record<string, boolean | number>>(SECURITY_SETTINGS_KEY, {});
+      if (Object.keys(nextSec).length > 0) {
+        setPasskeyEnabled(nextSec.passkeyEnabled !== false);
+        setHardwareToken(nextSec.hardwareToken !== false);
+        setWireDualControl(nextSec.wireDualControl !== false);
+        setWireThreshold(typeof nextSec.wireThreshold === "number" ? nextSec.wireThreshold : 10000);
+        setLargeDebitAlert(nextSec.largeDebitAlert !== false);
+        setPosPayAlert(nextSec.posPayAlert !== false);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === EXTERNAL_ACCOUNTS_KEY ||
+        event.key === SECURITY_SETTINGS_KEY ||
+        event.key === "banc-admin:customers-v2" ||
+        event.key === "boc-active-customer"
+      ) {
+        refreshAll();
+      }
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshAll);
+    window.addEventListener("boc-db-hydrated", refreshAll);
+    window.addEventListener("boc-profile-updated", refreshAll);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-external-accounts-updated", refreshAll);
+      window.removeEventListener("boc-db-hydrated", refreshAll);
+      window.removeEventListener("boc-profile-updated", refreshAll);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [profileDirty]);
+
   const saveProfile = () => {
     const nextName = profileName.trim();
     const nextEmail = profileEmail.trim();
@@ -122,17 +164,20 @@ export function SecuritySettingsView() {
     setProfileError("");
 
     try {
-      window.localStorage.setItem(
-        "boc-active-customer",
-        JSON.stringify({
-          id: activeCustomer.id,
-          name: nextName,
-          email: nextEmail,
-        }),
-      );
+      try {
+        window.localStorage.setItem(
+          "boc-active-customer",
+          JSON.stringify({
+            id: activeCustomer.id,
+            name: nextName,
+            email: nextEmail,
+          }),
+        );
+      } catch {
+        /* localStorage quota or restricted — customer directory sync below remains authoritative */
+      }
 
-      const raw = window.localStorage.getItem("banc-admin:customers-v2");
-      const list = raw ? (JSON.parse(raw) as CustomerRecord[]) : [];
+      const list = getCachedStateValue<CustomerRecord[]>("banc-admin:customers-v2", []);
       if (Array.isArray(list) && list.length > 0) {
         const lowerPrevEmail = activeCustomer.email?.toLowerCase();
         const lowerPrevName = activeCustomer.name?.toLowerCase();
@@ -151,9 +196,11 @@ export function SecuritySettingsView() {
             city: nextCity || c.city || "Not provided",
           };
         });
-        window.localStorage.setItem("banc-admin:customers-v2", JSON.stringify(updated));
+        setCachedStateValue("banc-admin:customers-v2", updated);
         syncKeyToDatabase("banc-admin:customers-v2", updated);
       }
+      setActiveCustomer({ id: activeCustomer.id, name: nextName, email: nextEmail });
+      setProfileDirty(false);
     } catch {
       setProfileError("Could not save profile details on this device.");
       return;
@@ -165,21 +212,16 @@ export function SecuritySettingsView() {
   };
 
   const save = () => {
-    try {
-      localStorage.setItem(
-        "boc-demo-security-v1",
-        JSON.stringify({
-          passkeyEnabled,
-          hardwareToken,
-          wireDualControl,
-          wireThreshold,
-          largeDebitAlert,
-          posPayAlert,
-        }),
-      );
-    } catch {
-      /* storage unavailable */
-    }
+    const nextPrefs = {
+      passkeyEnabled,
+      hardwareToken,
+      wireDualControl,
+      wireThreshold,
+      largeDebitAlert,
+      posPayAlert,
+    };
+    setCachedStateValue(SECURITY_SETTINGS_KEY, nextPrefs);
+    syncKeyToDatabase(SECURITY_SETTINGS_KEY, nextPrefs);
     setSaved(true);
     setTimeout(() => setSaved(false), 2400);
   };
@@ -313,7 +355,10 @@ export function SecuritySettingsView() {
                 <input
                   type="text"
                   value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
+                  onChange={(e) => {
+                    setProfileDirty(true);
+                    setProfileName(e.target.value);
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
                 />
               </label>
@@ -323,7 +368,10 @@ export function SecuritySettingsView() {
                 <input
                   type="email"
                   value={profileEmail}
-                  onChange={(e) => setProfileEmail(e.target.value)}
+                  onChange={(e) => {
+                    setProfileDirty(true);
+                    setProfileEmail(e.target.value);
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
                 />
               </label>
@@ -333,7 +381,10 @@ export function SecuritySettingsView() {
                 <input
                   type="text"
                   value={profileUsername}
-                  onChange={(e) => setProfileUsername(e.target.value)}
+                  onChange={(e) => {
+                    setProfileDirty(true);
+                    setProfileUsername(e.target.value);
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
                 />
               </label>
@@ -343,7 +394,10 @@ export function SecuritySettingsView() {
                 <input
                   type="text"
                   value={profilePhone}
-                  onChange={(e) => setProfilePhone(e.target.value)}
+                  onChange={(e) => {
+                    setProfileDirty(true);
+                    setProfilePhone(e.target.value);
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
                 />
               </label>
@@ -353,7 +407,10 @@ export function SecuritySettingsView() {
                 <input
                   type="text"
                   value={profileCity}
-                  onChange={(e) => setProfileCity(e.target.value)}
+                  onChange={(e) => {
+                    setProfileDirty(true);
+                    setProfileCity(e.target.value);
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
                 />
               </label>
@@ -603,7 +660,7 @@ export function SecuritySettingsView() {
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[10.5px] text-[#5b6770]">
-                  Linked accounts can be used in desktop Transfer between Banc accounts and external banks.
+                  Linked accounts are verified immediately and ready to add funds or transfer money.
                 </p>
                 <button
                   type="button"
@@ -618,40 +675,74 @@ export function SecuritySettingsView() {
               )}
               {externalLinkSaved && !externalLinkError && (
                 <p className="mt-2 text-[11px] font-semibold text-[#16794a]">
-                  External account linked successfully.
+                  External account linked & verified successfully. Ready for transfers.
                 </p>
               )}
             </div>
             <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
               {linkedExternalAccounts.map((ext) => (
-                <li key={ext.id} className="flex items-center justify-between py-3">
+                <li key={ext.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
                   <div>
-                    <p className="font-bold text-[#011a29]">{ext.bank}</p>
-                    <p className="text-[11px] text-[#5b6770]">
+                    <div className="flex items-center gap-2">
+                      <p className="font-bold text-[#011a29]">
+                        {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank}
+                      </p>
+                      {ext.status === "Revoked" ? (
+                        <span className="rounded-xs bg-[#fdecec] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#b3261e]">
+                          Revoked
+                        </span>
+                      ) : (
+                        <span className="rounded-xs bg-[#e6f4ea] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#16794a]">
+                          Verified
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[#5b6770]">
                       {ext.accountHolder}
                       {` · ${ext.accountType}`}
                     </p>
                     <p className="text-[11px] text-[#5b6770]">
-                      ABA {ext.routingNumber} ·
-                      •••• {ext.last4}
-                      {ext.nickname ? ` · ${ext.nickname}` : ""}
-                      {` · ${ext.status}`}
+                      ABA {ext.routingNumber} · •••• {ext.last4}
                     </p>
+                    {ext.status === "Revoked" && (
+                      <p className="mt-1 text-[10.5px] font-semibold text-[#b3261e]">
+                        {ext.revokeReason || "External link revoked by operations — contact support or re-verify."}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-xs px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                        ext.status === "Active"
-                          ? "bg-[#e6f4ea] text-[#16794a]"
-                          : "bg-[#fff4e5] text-[#b85e00]"
-                      }`}
-                    >
-                      {ext.status === "Active" ? "Active" : "Pending"}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenModal && ext.status === "Active" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenModal({
+                              kind: "transfer",
+                              defaultFrom: `ext:${ext.id}`,
+                            })
+                          }
+                          className="rounded-full bg-[#007db6] px-3 py-1 text-[10.5px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                        >
+                          Add Funds
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenModal({
+                              kind: "transfer",
+                              defaultTo: `ext:${ext.id}`,
+                            })
+                          }
+                          className="rounded-full border border-[#007db6] bg-white px-3 py-1 text-[10.5px] font-bold text-[#007db6] transition-colors hover:bg-[#eef7fb]"
+                        >
+                          Transfer To
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => unlinkExternalAccount(ext.id)}
-                      className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-[#7a8994] transition-colors hover:text-[#b3261e]"
+                      className="px-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-[#7a8994] transition-colors hover:text-[#b3261e]"
                     >
                       Remove
                     </button>
@@ -681,9 +772,24 @@ export function SecuritySettingsView() {
             </div>
             <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
               {[
-                { device: "Current Browser Session", loc: "Irvine, CA", time: "Active now", ok: true },
-                { device: "iPhone 16 Pro · Banc of California App", loc: "Newport Beach, CA", time: "Yesterday · 6:12 PM PT", ok: true },
-                { device: "MacBook Pro · Treasury Portal", loc: "Santa Ana, CA", time: "Feb 24 · 9:04 AM PT", ok: true },
+                {
+                  device: "Current Browser Session",
+                  loc: resolveSessionLocationLabel(profileCity),
+                  time: "Active now",
+                  ok: true,
+                },
+                {
+                  device: "Mobile Banking · Encrypted Sync",
+                  loc: profileCity || resolveSessionLocationLabel(profileCity),
+                  time: "Synced with cloud ledger",
+                  ok: true,
+                },
+                {
+                  device: "Desktop Portal · Multi-Device Access",
+                  loc: profileCity || resolveSessionLocationLabel(profileCity),
+                  time: "Verified TLS 1.3",
+                  ok: true,
+                },
               ].map((s) => (
                 <li key={s.device} className="flex items-center justify-between gap-3 py-3">
                   <div>

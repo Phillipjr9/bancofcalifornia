@@ -1,6 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatCurrency, type AccountRecord, type TransactionItem } from "../../../data/dashboardData";
+import {
+  formatLedgerDateLabel,
+  resolveActiveCustomer,
+  resolveSessionLocationLabel,
+  type ActiveCustomerIdentity,
+} from "../../../lib/activeCustomer";
 import type { ActionModalKind, TransferPayload } from "../TransferModal";
+import {
+  EXTERNAL_ACCOUNTS_KEY,
+  getLinkedExternalAccounts,
+  type LinkedExternalAccount,
+} from "../../../lib/externalAccounts";
 import { navigate, type AccountId, type DashboardSection } from "../../../lib/router";
 import { ArrowLeftIcon, ArrowRight, CardIcon, ChatIcon, CloseIcon } from "../../icons";
 import {
@@ -75,16 +86,30 @@ export function MobileApp({
     if (section === "overview") {
       setScreen("home");
     } else if (section === "business-card") {
-      setScreen("corp");
+      if (accounts.some((a) => a.id === "business-card")) {
+        setScreen("corp");
+      } else {
+        setScreen("home");
+      }
     } else if (section === "payments") {
       setScreen("payment");
     } else if (section === "settings") {
       setScreen("settings");
-    } else {
+    } else if (accounts.some((a) => a.id === section)) {
       setSelectedId(section);
       setScreen("account");
+    } else if (section === "business-checking") {
+      const bizFallback = accounts.find((a) => a.group === "business" && a.kind === "deposit");
+      if (bizFallback) {
+        setSelectedId(bizFallback.id);
+        setScreen("account");
+      } else {
+        setScreen("home");
+      }
+    } else {
+      setScreen("home");
     }
-  }, [section]);
+  }, [section, accounts]);
 
   // Preserve preferred order for standard IDs, and include all admin-provisioned accounts
   const preferredOrder = [
@@ -137,9 +162,11 @@ export function MobileApp({
     setSelectedId(next.id);
   };
 
+  const hasCorpCard = orderedAccounts.some((a) => a.id === "business-card");
+
   return (
     <div className="flex min-h-screen flex-col bg-white">
-      {screen === "corp" ? (
+      {screen === "corp" && hasCorpCard ? (
         <CorpCardApp
           onGoHome={goToUserDashboard}
           accounts={orderedAccounts}
@@ -160,7 +187,10 @@ export function MobileApp({
         <>
           {screen === "home" && (
             <>
-              <MobileHeader onSignOut={onSignOut} onOpenCorp={() => setScreen("corp")} />
+              <MobileHeader
+                onSignOut={onSignOut}
+                onOpenCorp={hasCorpCard ? () => setScreen("corp") : () => setScreen("settings")}
+              />
               <FdicStrip />
             </>
           )}
@@ -173,9 +203,11 @@ export function MobileApp({
                 onOpenAlerts={() => setScreen("alerts")}
                 onOpenDelivery={() => setScreen("delivery")}
                 onOpenZelle={openZelle}
+                onOpenSettings={() => setScreen("settings")}
+                onOpenModal={onOpenModal}
               />
             )}
-            {screen === "account" && (
+            {screen === "account" && selected && (
               <AccountScreen
                 account={selected}
                 transactions={transactions.filter((t) => t.accountId === selected.id)}
@@ -191,6 +223,7 @@ export function MobileApp({
                   selected?.kind === "deposit" && selected.id !== "cd" ? selected.id : undefined
                 }
                 onExecuteTransfer={onExecuteTransfer}
+                onOpenSettings={() => setScreen("settings")}
                 onClose={() => setScreen("home")}
               />
             )}
@@ -218,7 +251,7 @@ export function MobileApp({
               <div className="boc-pop">
                 <SubHeader title="Settings & Security" onBack={() => setScreen("home")} />
                 <div className="px-3 py-3">
-                  <SecuritySettingsView />
+                  <SecuritySettingsView onOpenModal={onOpenModal} />
                 </div>
               </div>
             )}
@@ -237,6 +270,7 @@ export function MobileApp({
 
       {moreOpen && (
         <MoreSheet
+          hasCorpCard={hasCorpCard}
           onClose={() => setMoreOpen(false)}
           onAlerts={() => {
             setMoreOpen(false);
@@ -385,6 +419,8 @@ function HomeScreen({
   onOpenAlerts,
   onOpenDelivery,
   onOpenZelle,
+  onOpenSettings,
+  onOpenModal,
 }: {
   accounts: AccountRecord[];
   onOpenAccount: (id: AccountId) => void;
@@ -392,22 +428,46 @@ function HomeScreen({
   onOpenAlerts: () => void;
   onOpenDelivery: () => void;
   onOpenZelle: () => void;
+  onOpenSettings: () => void;
+  onOpenModal: (m: ActionModalKind) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const visible = showAll ? accounts : accounts.slice(0, 5);
-  const activeName = (() => {
-    try {
-      const raw = window.localStorage.getItem("boc-active-customer");
-      if (raw) {
-        const parsed = JSON.parse(raw) as { name?: string };
-        if (parsed?.name) return parsed.name;
+  const [activeCustomer, setActiveCustomer] = useState<ActiveCustomerIdentity>(() =>
+    resolveActiveCustomer(),
+  );
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getLinkedExternalAccounts(),
+  );
+
+  useEffect(() => {
+    const refreshAll = () => {
+      setLinkedExternalAccounts(getLinkedExternalAccounts());
+      setActiveCustomer(resolveActiveCustomer());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === EXTERNAL_ACCOUNTS_KEY ||
+        event.key === "boc-active-customer" ||
+        event.key === "banc-admin:customers-v2"
+      ) {
+        refreshAll();
       }
-    } catch {
-      /* ignore */
-    }
-    return "Account Holder";
-  })();
-  const firstName = activeName.split(" ")[0] || "Account Holder";
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshAll);
+    window.addEventListener("boc-db-hydrated", refreshAll);
+    window.addEventListener("boc-profile-updated", refreshAll);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-external-accounts-updated", refreshAll);
+      window.removeEventListener("boc-db-hydrated", refreshAll);
+      window.removeEventListener("boc-profile-updated", refreshAll);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const visible = showAll ? accounts : accounts.slice(0, 5);
+  const firstName = activeCustomer.name.split(" ")[0] || "Account Holder";
 
   return (
     <div className="boc-pop">
@@ -416,7 +476,7 @@ function HomeScreen({
       <div className="px-4 pt-3.5">
         <h1 className="text-[19px] font-bold text-[#12242f]">Welcome, {firstName}</h1>
         <p className="mt-0.5 text-[13.5px] text-[#5b6770]">
-          Last Login: {new Date().toLocaleDateString("en-US")}
+          Last Login: {new Date().toLocaleDateString("en-US")} · {resolveSessionLocationLabel(activeCustomer.city)}
         </p>
       </div>
 
@@ -447,44 +507,46 @@ function HomeScreen({
         </div>
 
         <ul className="divide-y divide-[#e4e7eb]">
-          {/* Dedicated Corporate Card 6954 Row at the top of ACCOUNTS for 1-tap access */}
-          <li>
-            <button
-              type="button"
-              onClick={onOpenCorp}
-              className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
-                <span
-                  className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
-                  style={{
-                    background:
-                      "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
-                  }}
-                >
-                  <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
-                  <span className="flex items-center self-end">
-                    <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
-                    <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+          {/* Dedicated Corporate Card Row when the customer holds a corporate card */}
+          {accounts.some((a) => a.id === "business-card") && (
+            <li>
+              <button
+                type="button"
+                onClick={onOpenCorp}
+                className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
+                  <span
+                    className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
+                    style={{
+                      background:
+                        "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
+                    }}
+                  >
+                    <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
+                    <span className="flex items-center self-end">
+                      <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
+                      <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+                    </span>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                      CORPORATE CARD - {accounts.find((a) => a.id === "business-card")?.mask.slice(-4) ?? "6954"}
+                    </span>
+                    <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
+                      Virtual Cards, Budgets &amp; Transactions →
+                    </span>
                   </span>
                 </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
-                    CORPORATE CARD - 6954
+                <span className="shrink-0 text-right">
+                  <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
+                    {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
                   </span>
-                  <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
-                    Virtual Cards, Budgets &amp; Transactions →
-                  </span>
+                  <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
                 </span>
-              </span>
-              <span className="shrink-0 text-right">
-                <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
-                  {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
-                </span>
-                <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
-              </span>
-            </button>
-          </li>
+              </button>
+            </li>
+          )}
 
           {visible.map((acc) => {
             const isLoan = acc.kind === "loan";
@@ -520,6 +582,75 @@ function HomeScreen({
             );
           })}
         </ul>
+      </div>
+
+      <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
+
+      {/* Linked External Accounts on Mobile Home */}
+      <div className="px-4 py-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[13px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+            LINKED EXTERNAL ACCOUNTS
+          </h2>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="text-[13px] font-semibold text-[#005a8c]"
+          >
+            + Link Account
+          </button>
+        </div>
+        {linkedExternalAccounts.length === 0 ? (
+          <p className="mt-2 text-[12.5px] text-[#5b6770]">
+            No external banks linked yet. Tap <strong>+ Link Account</strong> to connect an account for instant transfers.
+          </p>
+        ) : (
+          <ul className="mt-2.5 divide-y divide-[#eef1f4]">
+            {linkedExternalAccounts.map((ext) => (
+              <li key={ext.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-[13.5px] font-bold text-[#12242f]">
+                      {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank}
+                    </p>
+                    {ext.status === "Revoked" ? (
+                      <span className="rounded-xs bg-[#fdecec] px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-[#b3261e]">
+                        Revoked
+                      </span>
+                    ) : (
+                      <span className="rounded-xs bg-[#e6f4ea] px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-[#16794a]">
+                        Verified
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] text-[#5b6770]">
+                    {ext.accountType} •••• {ext.last4} · {ext.accountHolder}
+                  </p>
+                </div>
+                {ext.status === "Active" ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal({ kind: "transfer", defaultFrom: `ext:${ext.id}` })}
+                      className="rounded-full bg-[#007db6] px-3 py-1 text-[11px] font-bold text-white"
+                    >
+                      Add Funds
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal({ kind: "transfer", defaultTo: `ext:${ext.id}` })}
+                      className="rounded-full border border-[#007db6] bg-white px-3 py-1 text-[11px] font-bold text-[#007db6]"
+                    >
+                      Transfer To
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-bold text-[#b3261e]">Transfers disabled</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
@@ -598,23 +729,39 @@ function AccountScreen({
       ? "BUSINESS ADVANTAGE CHECKING-"
       : MOBILE_DISPLAY_NAMES[account.id] ?? `${account.name.toUpperCase()}-`;
 
-  const PAGE_SIZE = 5;
-  const totalTxPages = Math.max(1, Math.ceil(transactions.length / PAGE_SIZE));
+  const sortedTransactions = useMemo(() => {
+    const parseTime = (dateStr: string): number => {
+      const iso = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr;
+      const ts = Date.parse(iso);
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+    return [...transactions].sort((a, b) => {
+      if (a.status === "Pending" && b.status !== "Pending") return -1;
+      if (a.status !== "Pending" && b.status === "Pending") return 1;
+      const diff = parseTime(b.date) - parseTime(a.date);
+      return diff !== 0 ? diff : b.date.localeCompare(a.date);
+    });
+  }, [transactions]);
+
+  const PAGE_SIZE = 10;
+  const totalTxPages = Math.max(1, Math.ceil(sortedTransactions.length / PAGE_SIZE));
   const safeTxPage = Math.min(txPage, totalTxPages - 1);
   const txStart = safeTxPage * PAGE_SIZE;
-  const pageTransactions = transactions.slice(txStart, txStart + PAGE_SIZE);
-  const lastStatementDate = transactions[0]?.date ?? "N/A";
+  const pageTransactions = sortedTransactions.slice(txStart, txStart + PAGE_SIZE);
+  const lastStatementDate = sortedTransactions[0]
+    ? formatLedgerDateLabel(sortedTransactions[0].date)
+    : "N/A";
 
   const selectedTxIndex = selectedTxId
-    ? transactions.findIndex((tx) => tx.id === selectedTxId)
+    ? sortedTransactions.findIndex((tx) => tx.id === selectedTxId)
     : -1;
-  const selectedTx = selectedTxIndex >= 0 ? transactions[selectedTxIndex] : null;
+  const selectedTx = selectedTxIndex >= 0 ? sortedTransactions[selectedTxIndex] : null;
 
   const stepSelectedTx = (dir: -1 | 1) => {
     if (selectedTxIndex < 0) return;
     const nextIdx = selectedTxIndex + dir;
-    if (nextIdx < 0 || nextIdx >= transactions.length) return;
-    setSelectedTxId(transactions[nextIdx].id);
+    if (nextIdx < 0 || nextIdx >= sortedTransactions.length) return;
+    setSelectedTxId(sortedTransactions[nextIdx].id);
     setTxPage(Math.floor(nextIdx / PAGE_SIZE));
   };
 
@@ -667,13 +814,20 @@ function AccountScreen({
         Note: Available balance includes memo posted activity.
       </p>
 
-      {/* LAST 5 TRANSACTIONS */}
+      {/* TRANSACTION HISTORY */}
       <div className="pt-4">
         <div className="flex items-center justify-between px-4">
-          <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
-            LAST 5 TRANSACTIONS
-          </h2>
-          {transactions.length > PAGE_SIZE && (
+          <div>
+            <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+              TRANSACTION HISTORY
+            </h2>
+            {sortedTransactions.length > 0 && (
+              <p className="text-[11.5px] text-[#7a8894]">
+                Showing {txStart + 1}–{Math.min(txStart + PAGE_SIZE, sortedTransactions.length)} of {sortedTransactions.length.toLocaleString()}
+              </p>
+            )}
+          </div>
+          {sortedTransactions.length > PAGE_SIZE && (
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -713,7 +867,7 @@ function AccountScreen({
                     {tx.merchant}
                   </span>
                   <span className="block text-[11.5px] text-[#8a97a1]">
-                    {tx.date} · {tx.method}
+                    {formatLedgerDateLabel(tx.date)} · {tx.method}
                     {tx.status === "Pending" ? " · Pending" : ""}
                   </span>
                 </span>
@@ -764,7 +918,7 @@ function AccountScreen({
                 {formatCurrency(selectedTx.amount, true)}
               </p>
               <p className="mt-1 text-[12px] font-semibold text-[#5b6770]">
-                {selectedTx.status} · {selectedTx.date}
+                {selectedTx.status} · {formatLedgerDateLabel(selectedTx.date)}
               </p>
             </div>
 
@@ -794,7 +948,7 @@ function AccountScreen({
               <button
                 type="button"
                 onClick={() => stepSelectedTx(1)}
-                disabled={selectedTxIndex < 0 || selectedTxIndex >= transactions.length - 1}
+                disabled={selectedTxIndex < 0 || selectedTxIndex >= sortedTransactions.length - 1}
                 className="rounded-full bg-[#007db6] px-3 py-1.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
@@ -886,18 +1040,7 @@ function AccountScreen({
         {showCardArt && (
           <div className="mt-4">
             <BancCard
-              holder={(() => {
-                try {
-                  const raw = window.localStorage.getItem("boc-active-customer");
-                  if (raw) {
-                    const parsed = JSON.parse(raw) as { name?: string };
-                    if (parsed?.name) return parsed.name;
-                  }
-                } catch {
-                  /* ignore */
-                }
-                return "Account Holder";
-              })()}
+              holder={resolveActiveCustomer().name || "Account Holder"}
               last4="4821"
               expiry="08/29"
               variant="debit"
@@ -1038,6 +1181,7 @@ function DotsIcon({ className }: { className?: string }) {
 }
 
 function MoreSheet({
+  hasCorpCard,
   onClose,
   onAlerts,
   onDelivery,
@@ -1047,6 +1191,7 @@ function MoreSheet({
   onZelle,
   onSignOut,
 }: {
+  hasCorpCard: boolean;
   onClose: () => void;
   onAlerts: () => void;
   onDelivery: () => void;
@@ -1060,7 +1205,7 @@ function MoreSheet({
     { label: "Alerts (Account & Service)", icon: BellRingIcon, onClick: onAlerts },
     { label: "Delivery Preferences (eStatements)", icon: FileTextIcon, onClick: onDelivery },
     { label: "Send with Zelle®", icon: TransferIcon, onClick: onZelle },
-    { label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp },
+    ...(hasCorpCard ? [{ label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp }] : []),
     { label: "Messages", icon: ChatIcon, onClick: onMessages },
     { label: "Settings & Security", icon: SettingsGearIcon, onClick: onSettings },
   ];

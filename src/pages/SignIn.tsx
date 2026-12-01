@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
 import { ADMIN_STAFF, type AdminStaff } from "../data/adminData";
-import { syncKeyToDatabase } from "../lib/dbSync";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  hydrateFromDatabase,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../lib/dbSync";
 import { navigate } from "../lib/router";
 import {
   ArrowRight,
@@ -40,9 +46,7 @@ function isJaneCustomer(customer: SignInCustomer): boolean {
 
 function normalizeBusinessOnlyCustomers() {
   try {
-    const raw = window.localStorage.getItem("banc-admin:customers-v2");
-    if (!raw) return;
-    const list = JSON.parse(raw) as SignInCustomer[];
+    const list = getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []);
     if (!Array.isArray(list) || list.length === 0) return;
     let changed = false;
     const updated = list.map((c) => {
@@ -51,7 +55,7 @@ function normalizeBusinessOnlyCustomers() {
       return { ...c, segment: "Business" as const };
     });
     if (changed) {
-      window.localStorage.setItem("banc-admin:customers-v2", JSON.stringify(updated));
+      setCachedStateValue("banc-admin:customers-v2", updated);
       syncKeyToDatabase("banc-admin:customers-v2", updated);
     }
   } catch {
@@ -74,9 +78,7 @@ type StoredAccount = {
 function normalizeBusinessCheckingAccount(customer: SignInCustomer) {
   if (!isBusinessOnlyCustomer(customer)) return;
   try {
-    const raw = window.localStorage.getItem("boc-accounts-v2");
-    if (!raw) return;
-    const list = JSON.parse(raw) as StoredAccount[];
+    const list = getCachedStateValue<StoredAccount[]>("boc-accounts-v2", []);
     if (!Array.isArray(list) || list.length === 0) return;
 
     let changed = false;
@@ -107,7 +109,7 @@ function normalizeBusinessCheckingAccount(customer: SignInCustomer) {
     });
 
     if (changed) {
-      window.localStorage.setItem("boc-accounts-v2", JSON.stringify(updated));
+      setCachedStateValue("boc-accounts-v2", updated);
       syncKeyToDatabase("boc-accounts-v2", updated);
     }
   } catch {
@@ -117,21 +119,24 @@ function normalizeBusinessCheckingAccount(customer: SignInCustomer) {
 
 function isCustomerRestricted(inputUserId: string): boolean {
   try {
-    const raw = window.localStorage.getItem("banc-admin:customers-v2");
-    if (!raw) return false;
-    const list = JSON.parse(raw) as { id?: string; name?: string; email?: string; status?: string }[];
-    if (!Array.isArray(list)) return false;
+    const list = getCachedStateValue<{
+      id?: string;
+      name?: string;
+      email?: string;
+      username?: string;
+      status?: string;
+    }[]>("banc-admin:customers-v2", []);
+    if (!Array.isArray(list) || list.length === 0) return false;
     const q = inputUserId.trim().toLowerCase();
     const matched = list.find(
       (c) =>
         c.email?.toLowerCase() === q ||
+        c.username?.toLowerCase() === q ||
         c.id?.toLowerCase() === q ||
         c.name?.toLowerCase() === q ||
         (q === "m.solano" && c.name?.toLowerCase().includes("marina solano")),
     );
-    if (matched) return matched.status === "Restricted";
-    const marina = list.find((c) => c.name?.toLowerCase().includes("marina solano"));
-    return marina?.status === "Restricted";
+    return matched ? matched.status === "Restricted" : false;
   } catch {
     return false;
   }
@@ -154,7 +159,27 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
   useEffect(() => {
     if (!submitted) return;
-    const target = mode === "business" ? "#/dashboard/business-checking" : "#/dashboard";
+    let target = "#/dashboard";
+    if (mode === "business") {
+      try {
+        const list = getCachedStateValue<{ id?: string; group?: string; kind?: string }[]>(
+          "boc-accounts-v2",
+          [],
+        );
+        const hasBizChecking = Array.isArray(list) && list.some((a) => a.id === "business-checking");
+        if (hasBizChecking) {
+          target = "#/dashboard/business-checking";
+        } else {
+          const firstBiz = Array.isArray(list)
+            ? list.find((a) => a.group === "business" && a.kind === "deposit") ??
+              list.find((a) => a.group === "business")
+            : undefined;
+          target = firstBiz?.id ? `#/dashboard/${firstBiz.id}` : "#/dashboard";
+        }
+      } catch {
+        target = "#/dashboard";
+      }
+    }
     const timer = window.setTimeout(() => {
       navigate(target);
     }, 950);
@@ -170,17 +195,22 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
     return next;
   };
 
-  const onSubmit = (e: FormEvent) => {
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLockError(null);
     const next = validate();
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 
+    // On a fresh device/browser, ensure cloud customer & ledger state is hydrated before checking credentials
+    if (!hasHydrationAttempted()) {
+      await hydrateFromDatabase();
+      normalizeBusinessOnlyCustomers();
+    }
+
     // Check if credentials match a Super Admin or Limited Admin
     try {
-      const rawStaff = window.localStorage.getItem("banc-admin:staff-v2");
-      const staffList: AdminStaff[] = rawStaff ? (JSON.parse(rawStaff) as AdminStaff[]) : ADMIN_STAFF;
+      const staffList = getCachedStateValue<AdminStaff[]>("banc-admin:staff-v2", ADMIN_STAFF);
       const q = userId.trim().toLowerCase();
       const matchedAdmin = staffList.find(
         (s) =>
@@ -192,8 +222,12 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
           setLockError("This administrator account is currently disabled. Contact a Super Admin to restore access.");
           return;
         }
-        window.localStorage.setItem("banc-admin:active-admin-id", JSON.stringify(matchedAdmin.id));
-        window.localStorage.setItem("banc-admin:authed", "true");
+        setCachedStateValue("banc-admin:active-admin-id", matchedAdmin.id);
+        try {
+          window.localStorage.setItem("banc-admin:authed", "true");
+        } catch {
+          /* ignore */
+        }
         navigate("#/admin");
         return;
       }
@@ -203,42 +237,43 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
     // Check created customer credentials in banc-admin:customers-v2
     try {
-      const rawCustomers = window.localStorage.getItem("banc-admin:customers-v2");
-      if (rawCustomers) {
-        const list = JSON.parse(rawCustomers) as SignInCustomer[];
-        if (Array.isArray(list) && list.length > 0) {
-          const q = userId.trim().toLowerCase();
-          const matchedCustomer = list.find(
-            (c) =>
-              c.email?.toLowerCase() === q ||
-              c.username?.toLowerCase() === q ||
-              c.id?.toLowerCase() === q,
-          );
-          if (matchedCustomer) {
-            if (isBusinessOnlyCustomer(matchedCustomer) && mode !== "business") {
-              setLockError(
-                "This profile is configured for Business Online access only. Please switch to Business Online to continue.",
-              );
-              return;
-            }
-            if (matchedCustomer.status === "Restricted") {
-              setLockError(
-                "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
-              );
-              return;
-            }
-            if (matchedCustomer.password && matchedCustomer.password !== password) {
-              setErrors({ password: "Incorrect password for this account." });
-              return;
-            }
-            normalizeBusinessCheckingAccount(matchedCustomer);
+      const list = getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []);
+      if (Array.isArray(list) && list.length > 0) {
+        const q = userId.trim().toLowerCase();
+        const matchedCustomer = list.find(
+          (c) =>
+            c.email?.toLowerCase() === q ||
+            c.username?.toLowerCase() === q ||
+            c.id?.toLowerCase() === q,
+        );
+        if (matchedCustomer) {
+          if (isBusinessOnlyCustomer(matchedCustomer) && mode !== "business") {
+            setLockError(
+              "This profile is configured for Business Online access only. Please switch to Business Online to continue.",
+            );
+            return;
+          }
+          if (matchedCustomer.status === "Restricted") {
+            setLockError(
+              "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
+            );
+            return;
+          }
+          if (matchedCustomer.password && matchedCustomer.password !== password) {
+            setErrors({ password: "Incorrect password for this account." });
+            return;
+          }
+          normalizeBusinessCheckingAccount(matchedCustomer);
+          try {
             window.localStorage.setItem(
               "boc-active-customer",
               JSON.stringify({ id: matchedCustomer.id, name: matchedCustomer.name, email: matchedCustomer.email }),
             );
-            setSubmitted(true);
-            return;
+          } catch {
+            /* quota full — resolveActiveCustomer() still resolves via hydrated directory */
           }
+          setSubmitted(true);
+          return;
         }
       }
     } catch {
