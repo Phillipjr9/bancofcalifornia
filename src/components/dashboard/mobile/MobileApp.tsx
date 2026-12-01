@@ -43,11 +43,11 @@ type MobileScreen =
   | "settings"
   | "corp";
 
-const MOBILE_DISPLAY_NAMES: Record<AccountId, string> = {
+const MOBILE_DISPLAY_NAMES: Record<string, string> = {
   "business-savings": "HIGH YIELD MONEY MARKET-",
   checking: "VALUE PERSONAL CHECKING-",
-  cd: "13M PROMO PERSONAL CD -",
-  savings: "CERTIFICATE OF DEPOSIT-",
+  cd: "12M FIXED PERSONAL CD-",
+  savings: "HIGH YIELD SAVINGS-",
   "business-checking": "BUSINESS ADVANTAGE CHECKING-",
   "business-card": "BANCEDGE COMMERCIAL CARD-",
   "business-credit": "COMMERCIAL LINE OF CREDIT-",
@@ -162,13 +162,17 @@ export function MobileApp({
     setSelectedId(next.id);
   };
 
-  const hasCorpCard = orderedAccounts.some((a) => a.id === "business-card");
+  const corpCardAccount = orderedAccounts.find(
+    (a) => a.id === "business-card" || a.name.toLowerCase().includes("card"),
+  );
+  const hasCorpCard = Boolean(corpCardAccount);
 
   return (
     <div className="flex min-h-screen flex-col bg-white">
       {screen === "corp" && hasCorpCard ? (
         <CorpCardApp
           onGoHome={goToUserDashboard}
+          account={corpCardAccount}
           accounts={orderedAccounts}
           transactions={transactions}
           onOpenModal={onOpenModal}
@@ -508,45 +512,49 @@ function HomeScreen({
 
         <ul className="divide-y divide-[#e4e7eb]">
           {/* Dedicated Corporate Card Row when the customer holds a corporate card */}
-          {accounts.some((a) => a.id === "business-card") && (
-            <li>
-              <button
-                type="button"
-                onClick={onOpenCorp}
-                className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
-              >
-                <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
-                  <span
-                    className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
-                    style={{
-                      background:
-                        "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
-                    }}
-                  >
-                    <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
-                    <span className="flex items-center self-end">
-                      <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
-                      <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+          {accounts.some((a) => a.id === "business-card" || a.name.toLowerCase().includes("card")) && (() => {
+            const cAcc = accounts.find((a) => a.id === "business-card" || a.name.toLowerCase().includes("card"))!;
+            const cLast4 = cAcc.mask.replace(/\D/g, "").slice(-4) || "0000";
+            return (
+              <li>
+                <button
+                  type="button"
+                  onClick={onOpenCorp}
+                  className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
+                    <span
+                      className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
+                      style={{
+                        background:
+                          "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
+                      }}
+                    >
+                      <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
+                      <span className="flex items-center self-end">
+                        <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
+                        <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+                      </span>
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                        {cAcc.shortName.toUpperCase()} - {cLast4}
+                      </span>
+                      <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
+                        Virtual Cards, Budgets &amp; Transactions →
+                      </span>
                     </span>
                   </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
-                      CORPORATE CARD - {accounts.find((a) => a.id === "business-card")?.mask.slice(-4) ?? "6954"}
+                  <span className="shrink-0 text-right">
+                    <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
+                      {formatCurrency(cAcc.balance)}
                     </span>
-                    <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
-                      Virtual Cards, Budgets &amp; Transactions →
-                    </span>
+                    <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
                   </span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
-                    {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
-                  </span>
-                  <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
-                </span>
-              </button>
-            </li>
-          )}
+                </button>
+              </li>
+            );
+          })()}
 
           {visible.map((acc) => {
             const isLoan = acc.kind === "loan";
@@ -661,14 +669,16 @@ function HomeScreen({
           Mobile Banking Features
         </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <button
-            type="button"
-            onClick={onOpenCorp}
-            className="rounded-lg border border-[#dce3e8] bg-[#f8fafb] px-3 py-2.5 text-left"
-          >
-            <span className="block text-[12px] font-bold text-[#12242f]">Corporate Card</span>
-            <span className="block text-[10.5px] text-[#007db6]">Virtual cards →</span>
-          </button>
+          {accounts.some((a) => a.id === "business-card" || a.name.toLowerCase().includes("card")) && (
+            <button
+              type="button"
+              onClick={onOpenCorp}
+              className="rounded-lg border border-[#dce3e8] bg-[#f8fafb] px-3 py-2.5 text-left"
+            >
+              <span className="block text-[12px] font-bold text-[#12242f]">Corporate Card</span>
+              <span className="block text-[10.5px] text-[#007db6]">Virtual cards →</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenAlerts}
@@ -1041,7 +1051,7 @@ function AccountScreen({
           <div className="mt-4">
             <BancCard
               holder={resolveActiveCustomer().name || "Account Holder"}
-              last4="4821"
+              last4={account.mask.replace(/\D/g, "").slice(-4) || "0000"}
               expiry="08/29"
               variant="debit"
             />

@@ -205,13 +205,19 @@ export function OpenAccount() {
         }
         syncKeyToDatabase("banc-admin:customers-v2", updatedCustomers);
 
-        // Provision the applied account in boc-accounts-v2 if not already present so the dashboard opens directly
-        const targetId = sectionByProduct[product] ?? "checking";
-        const existingAccts = getCachedStateValue<{ id?: string }[]>("boc-accounts-v2", []);
-        if (!Array.isArray(existingAccts) || !existingAccts.some((a) => a.id === targetId)) {
+        // Provision the applied account in boc-accounts-v2 for this customer so the dashboard opens directly
+        const baseTargetId = sectionByProduct[product] ?? "checking";
+        const existingAccts = getCachedStateValue<{ id?: string; customerId?: string }[]>("boc-accounts-v2", []);
+        const acctList = Array.isArray(existingAccts) ? existingAccts : [];
+        const alreadyOwned = acctList.some(
+          (a) => a.customerId === newRecord.id && (a.id === baseTargetId || a.id?.startsWith(`${baseTargetId}-`)),
+        );
+        if (!alreadyOwned) {
+          const idTaken = acctList.some((a) => a.id === baseTargetId);
+          const provisionedId = idTaken ? `${baseTargetId}-${newRecord.id.toLowerCase()}` : baseTargetId;
           const isCreditProduct = product === "business-lending";
           const newAccountRecord = {
-            id: targetId,
+            id: provisionedId,
             group: isBusiness ? "business" : "personal",
             kind: isCreditProduct ? "credit" : "deposit",
             name: selected.name,
@@ -227,12 +233,12 @@ export function OpenAccount() {
             apr: isCreditProduct ? 7.25 : undefined,
             status: "Active",
             entityName: ownerName,
+            customerId: newRecord.id,
+            ownerEmail: newRecord.email,
             openedDate: localIsoDate(),
             monthlyFee: product === "business-checking" ? "$15.00 / mo" : "$0.00 / mo",
           };
-          const updatedAccts = Array.isArray(existingAccts)
-            ? [...existingAccts, newAccountRecord]
-            : [newAccountRecord];
+          const updatedAccts = [...acctList, newAccountRecord];
           setCachedStateValue("boc-accounts-v2", updatedAccts);
           syncKeyToDatabase("boc-accounts-v2", updatedAccts);
         }
@@ -548,7 +554,7 @@ export function OpenAccount() {
               value={fields.businessName}
               onChange={setField("businessName")}
               error={errors.businessName}
-              placeholder="e.g. Golden Coast Provisions LLC"
+              placeholder="e.g. Your Registered Business Name LLC"
               hint="Enter your registered legal business name."
             />
           )}

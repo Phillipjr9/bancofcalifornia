@@ -6,6 +6,8 @@ import {
   type EmployeeCard,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { parseLedgerTimestamp, resolveActiveCustomer } from "../../lib/activeCustomer";
+import { getCachedStateValue, hasHydrationAttempted, setCachedStateValue, syncKeyToDatabase } from "../../lib/dbSync";
 import { navigate } from "../../lib/router";
 import { CheckCircleIcon, LockKeyIcon } from "../icons";
 import { AwardIcon, SnowflakeIcon, TransferIcon } from "./DashboardIcons";
@@ -26,10 +28,20 @@ export function BusinessCardView({
   onExecuteTransfer: (payload: TransferPayload) => void;
 }) {
   const generatedEmployeeCards = useMemo<EmployeeCard[]>(() => {
+    const active = resolveActiveCustomer();
+    const adminCards = getCachedStateValue<EmployeeCard[]>("banc-admin:cards-v2", []);
+    const customerAdminCards = Array.isArray(adminCards)
+      ? adminCards.filter((c) => !c.customerId || c.customerId === active.id)
+      : [];
+    if (customerAdminCards.length > 0) {
+      return customerAdminCards;
+    }
+
     const grouped = new Map<string, EmployeeCard>();
     for (const tx of transactions) {
-      const holderRaw = tx.cardholder ?? "Corporate Card Holder";
-      const holder = holderRaw.replace(/\s*\(.*?\)\s*$/, "").trim() || "Corporate Card Holder";
+      if (!tx.cardholder) continue;
+      const holderRaw = tx.cardholder;
+      const holder = holderRaw.replace(/\s*\(.*?\)\s*$/, "").trim() || active.name || "Cardholder";
       const last4 = holderRaw.match(/(\d{4})\)?\s*$/)?.[1] ?? account.mask.replace(/\D/g, "").slice(-4);
       const id = `${holder}-${last4}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
       const existing = grouped.get(id);
@@ -58,10 +70,21 @@ export function BusinessCardView({
   }, [transactions, account.mask]);
 
   const [empCards, setEmpCards] = useState<EmployeeCard[]>(generatedEmployeeCards);
-  const [rewardPoints, setRewardPoints] = useState(148920);
+  const [redeemedPoints, setRedeemedPoints] = useState(() =>
+    getCachedStateValue<number>(`boc-redeemed-pts:${account.id}`, 0),
+  );
   const [redeemedNotice, setRedeemedNotice] = useState(false);
   const [confirmingRedeem, setConfirmingRedeem] = useState(false);
   const [redeemStage, setRedeemStage] = useState<null | "processing" | "done">(null);
+
+  const earnedPoints = useMemo(() => {
+    const spend = transactions
+      .filter((t) => t.amount < 0)
+      .reduce((s, t) => s + Math.abs(t.amount), 0);
+    return Math.round(spend * 2);
+  }, [transactions]);
+
+  const rewardPoints = Math.max(0, earnedPoints - redeemedPoints);
 
   useEffect(() => {
     setEmpCards((prev) =>
@@ -74,9 +97,20 @@ export function BusinessCardView({
     );
   }, [generatedEmployeeCards]);
 
-  const limit = account.creditLimit ?? 75000;
+  const limit = account.creditLimit && account.creditLimit > 0 ? account.creditLimit : Math.max(account.available + account.balance, 1);
   const utilization = Math.min(100, (account.balance / limit) * 100);
   const cashValue = rewardPoints / 100; // 1 pt = $0.01
+  const cardLast4 = account.mask.replace(/\D/g, "").slice(-4) || account.fullAccountNumber.replace(/\D/g, "").slice(-4) || "0000";
+  const cardExpiry = useMemo(() => {
+    const ts = account.openedDate ? parseLedgerTimestamp(account.openedDate) : Date.now();
+    const d = new Date(ts || Date.now());
+    return `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String((d.getUTCFullYear() + 4) % 100).padStart(2, "0")}`;
+  }, [account.openedDate]);
+  const nextDueLabel = useMemo(() => {
+    const now = new Date();
+    const due = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 10));
+    return due.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  }, []);
 
   const toggleFreeze = (id: string) => {
     setEmpCards((prev) => prev.map((c) => (c.id === id ? { ...c, frozen: !c.frozen } : c)));
@@ -88,10 +122,15 @@ export function BusinessCardView({
     setRedeemStage("processing");
     window.setTimeout(() => {
       const creditAmount = 500;
-      setRewardPoints((p) => p - 50000);
+      const nextRedeemed = redeemedPoints + 50000;
+      setRedeemedPoints(nextRedeemed);
+      const key = `boc-redeemed-pts:${account.id}`;
+      if (setCachedStateValue(key, nextRedeemed) || hasHydrationAttempted()) {
+        syncKeyToDatabase(key, nextRedeemed);
+      }
       onExecuteTransfer({
         fromId: "external",
-        toId: "business-card",
+        toId: account.id,
         amount: creditAmount,
         memo: "BancEdge® Rewards Redemption (50,000 pts)",
         merchantLabel: "BancEdge® Cash Back Statement Credit",
@@ -133,7 +172,7 @@ export function BusinessCardView({
         rightStats={[
           { label: "Credit Limit", value: formatCurrency(limit), sub: `${utilization.toFixed(1)}% utilized` },
           { label: "Rewards Points", value: rewardPoints.toLocaleString("en-US"), sub: `≈ ${formatCurrency(cashValue)} value` },
-          { label: "Payment Due", value: "Mar 10, 2026", sub: "AutoPay Full Statement" },
+          { label: "Payment Due", value: account.balance > 0 ? nextDueLabel : "No balance due", sub: account.balance > 0 ? "Statement cycle open" : "$0.00 balance" },
         ]}
         actions={
           <>
@@ -142,15 +181,14 @@ export function BusinessCardView({
               onClick={() =>
                 onOpenModal({
                   kind: "pay-liability",
-                  targetId: "business-card",
-                  fromId: "business-checking",
+                  targetId: account.id,
                   suggestedAmount: account.balance,
                 })
               }
               className="inline-flex items-center gap-2 rounded-sm rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
             >
               <TransferIcon className="h-4 w-4" />
-              Pay Card from Business Checking
+              Pay Card Balance
             </button>
             {confirmingRedeem ? (
               <>
@@ -194,13 +232,13 @@ export function BusinessCardView({
 
       {/* 2. Workspace */}
       <div className="grid gap-6 xl:grid-cols-[1.45fr_1.05fr]">
-        {/* Left: Interactive Corporate Card 6954 Portal (Overview / Budgets / Virtual Cards / Transactions) + Employee Cards */}
+        {/* Left: Interactive Corporate Card Portal (Overview / Budgets / Virtual Cards / Transactions) + Employee Cards */}
         <div className="space-y-6">
           <div className="overflow-hidden rounded-xl border border-[#dce3e8] bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-[#e8ecf1] bg-[#f8fafc] px-5 py-3">
               <div>
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
-                  Interactive Card App · Corporate Card 6954
+                  Interactive Card App · {account.shortName} {cardLast4}
                 </p>
                 <p className="text-xs font-semibold text-[#5b6770]">
                   Includes Overview, Budgets, Virtual Cards, Transactions &amp; Home → User Dashboard
@@ -217,6 +255,7 @@ export function BusinessCardView({
             <div className="mx-auto max-w-[440px] border-x border-[#edf1f5]">
               <CorpCardApp
                 onGoHome={() => navigate("#/dashboard")}
+                account={account}
                 transactions={transactions}
                 onOpenModal={onOpenModal}
                 defaultTab="transactions"
@@ -338,9 +377,9 @@ export function BusinessCardView({
 
             <div className="mt-4">
               <BancCard
-                holder={account.entityName ?? "Account Holder"}
-                last4={account.mask.replace(/\D/g, "").slice(-4) || "3091"}
-                expiry="08/29"
+                holder={account.entityName || resolveActiveCustomer().name || "Account Holder"}
+                last4={cardLast4}
+                expiry={cardExpiry}
                 variant="commercial"
                 productLabel="commercial"
               />
@@ -374,7 +413,7 @@ export function BusinessCardView({
             </div>
           </div>
 
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
         </div>
       </div>
 
@@ -391,7 +430,7 @@ export function BusinessCardView({
               <TransactionProcessingState
                 kind="reward"
                 title="Redeeming BancEdge® rewards…"
-                subtitle="Applying $500.00 statement credit to card •••• 3091"
+                subtitle={`Applying $500.00 statement credit to card ${account.mask}`}
                 amountLabel="$500.00"
               />
             ) : (

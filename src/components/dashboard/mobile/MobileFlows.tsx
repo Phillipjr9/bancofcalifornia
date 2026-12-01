@@ -169,6 +169,27 @@ export function DepositScreen({
     setDone(true);
   };
 
+  if (depositAccounts.length === 0 || !account) {
+    return (
+      <div className="boc-pop">
+        <header className="flex h-14 items-center justify-between bg-[#083b56] px-4">
+          <button type="button" onClick={onClose} className="text-[14.5px] font-medium text-white">
+            CANCEL
+          </button>
+          <MobileBrandLockup />
+          <span className="w-[74px]" aria-hidden />
+        </header>
+        <FdicStrip />
+        <div className="px-4 py-10 text-center">
+          <p className="text-[14px] font-bold text-[#12242f]">No eligible deposit account</p>
+          <p className="mt-1.5 text-[13px] text-[#5b6770]">
+            Open a checking or savings account first to submit a mobile check deposit.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="boc-pop">
       {confirming && (
@@ -213,7 +234,7 @@ export function DepositScreen({
             title="Scanning & depositing check…"
             subtitle={`Endorsing & posting to ${account.shortName}`}
             toLabel={account.shortName}
-            checkNumber="1094"
+            checkNumber="1001"
             amountLabel={formatCurrency(parsed || 0)}
           />
         </div>
@@ -369,15 +390,16 @@ export function DepositScreen({
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. PAYMENT DETAIL / BILL PAY (Matches Screenshot 4 + Payee Name)   */
+/* 2. PAYMENT DETAIL / BILL PAY                                        */
 /* ------------------------------------------------------------------ */
 
-const PAYEES_LIST = [
-  { name: "Southern California Edison", acct: "*3391", delivery: "4 Days to Deliver" },
-  { name: "Pacific Coast Mortgage Servicing", acct: "*6612", delivery: "2 Days to Deliver" },
-  { name: "Irvine Industrial Park LLC", acct: "*4108", delivery: "3 Days to Deliver" },
-  { name: "Cox Business Fiber", acct: "*9012", delivery: "2 Days to Deliver" },
-];
+type MobilePayee = {
+  id?: string;
+  name: string;
+  acct: string;
+  delivery: string;
+  category?: string;
+};
 
 export function PaymentScreen({
   accounts,
@@ -389,30 +411,58 @@ export function PaymentScreen({
   onClose: () => void;
 }) {
   const payFromAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const customPayees = getCachedStateValue<{ name: string; acct: string; delivery: string }[]>(
-    "boc-billpay-payees-v1",
-    [],
-  );
-  const mergedPayees = customPayees.length > 0 ? customPayees : PAYEES_LIST;
+  const [payees, setPayees] = useState<MobilePayee[]>(() => {
+    const cached = getCachedStateValue<MobilePayee[]>("boc-billpay-payees-v1", []);
+    return Array.isArray(cached) ? cached : [];
+  });
+  const [addingPayee, setAddingPayee] = useState(false);
+  const [newPayeeName, setNewPayeeName] = useState("");
+  const [newPayeeAcct, setNewPayeeAcct] = useState("");
   const [payeeIdx, setPayeeIdx] = useState(0);
   const [fromId, setFromId] = useState<AccountId>(payFromAccounts[0]?.id ?? "checking");
   const [sendOn, setSendOn] = useState(() => new Date().toLocaleDateString("en-US"));
-  const [amount, setAmount] = useState("100.00");
-  const [description, setDescription] = useState("Monthly invoice #402");
+  const [amount, setAmount] = useState("");
+  const [description, setDescription] = useState("");
   const [frequency, setFrequency] = useState("One Time");
   const [done, setDone] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
-  const payee = mergedPayees[payeeIdx] ?? mergedPayees[0] ?? PAYEES_LIST[0];
+  const payee = payees[payeeIdx] ?? payees[0];
   const parsed = Number.parseFloat(amount);
   const from = accounts.find((a) => a.id === fromId) ?? payFromAccounts[0];
-  const ready = Boolean(from) && !Number.isNaN(parsed) && parsed > 0 && parsed <= (from?.available ?? 0);
+  const ready =
+    Boolean(payee) &&
+    Boolean(from) &&
+    !Number.isNaN(parsed) &&
+    parsed > 0 &&
+    parsed <= (from?.available ?? 0);
+
+  const saveNewPayee = () => {
+    if (!newPayeeName.trim()) return;
+    const digits = newPayeeAcct.replace(/\D/g, "").slice(-4);
+    const created: MobilePayee = {
+      id: `pay-${Date.now()}`,
+      name: newPayeeName.trim(),
+      acct: digits ? `*${digits}` : "*0000",
+      delivery: "2 Days to Deliver",
+      category: "Biller",
+    };
+    const next = [...payees, created];
+    setPayees(next);
+    setPayeeIdx(next.length - 1);
+    if (setCachedStateValue("boc-billpay-payees-v1", next) || hasHydrationAttempted()) {
+      syncKeyToDatabase("boc-billpay-payees-v1", next);
+    }
+    setNewPayeeName("");
+    setNewPayeeAcct("");
+    setAddingPayee(false);
+  };
 
   const submit = () => {
-    if (!ready) return;
+    if (!ready || !payee || !from) return;
     onExecuteTransfer({
-      fromId,
+      fromId: from.id,
       toId: "external",
       amount: parsed,
       memo: description.trim() || `Bill Pay to ${payee.name}`,
@@ -422,9 +472,34 @@ export function PaymentScreen({
     setDone(true);
   };
 
+  if (payFromAccounts.length === 0) {
+    return (
+      <div className="boc-pop">
+        <header className="flex h-14 items-center justify-between bg-[#083b56] px-3">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Go back"
+            className="flex h-10 w-10 items-center justify-center text-white"
+          >
+            <ArrowLeftIcon className="h-5.5 w-5.5" />
+          </button>
+          <h1 className="font-display text-[16px] font-bold text-white">Payment Detail</h1>
+          <span className="w-10" aria-hidden />
+        </header>
+        <div className="px-4 py-10 text-center">
+          <p className="text-[14px] font-bold text-[#12242f]">No eligible payment account</p>
+          <p className="mt-1.5 text-[13px] text-[#5b6770]">
+            Open or fund a checking or savings account first to schedule bill payments.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="boc-pop">
-      {confirming && (
+      {confirming && payee && from && (
         <ConfirmSheet
           title="Confirm bill payment"
           rows={[
@@ -491,30 +566,71 @@ export function PaymentScreen({
         <>
           <div className="h-2 bg-[#f0f2f4]" aria-hidden />
 
-          {/* Payee Header Row — restores the Payee Name that was redacted in Screenshot 4 */}
-          <div className="flex items-center gap-4 border-y border-[#e4e7eb] bg-white px-4 py-4">
-            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e8ecef] text-[#4a5568]">
-              <UsersIcon className="h-6 w-6" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <label htmlFor="payee-select" className="sr-only">
-                Select payee
-              </label>
-              <select
-                id="payee-select"
-                value={payeeIdx}
-                onChange={(e) => setPayeeIdx(Number(e.target.value))}
-                className="w-full appearance-none bg-transparent text-[14.5px] font-extrabold text-[#12242f] outline-none"
+          {/* Payee Header Row */}
+          <div className="border-y border-[#e4e7eb] bg-white px-4 py-4">
+            <div className="flex items-center gap-4">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e8ecef] text-[#4a5568]">
+                <UsersIcon className="h-6 w-6" />
+              </span>
+              <div className="min-w-0 flex-1">
+                {payees.length === 0 ? (
+                  <div>
+                    <p className="text-[14px] font-extrabold text-[#12242f]">No payees saved yet</p>
+                    <p className="mt-0.5 text-[12.5px] text-[#5b6770]">Tap + Add Payee to add a biller</p>
+                  </div>
+                ) : (
+                  <>
+                    <label htmlFor="payee-select" className="sr-only">
+                      Select payee
+                    </label>
+                    <select
+                      id="payee-select"
+                      value={payeeIdx}
+                      onChange={(e) => setPayeeIdx(Number(e.target.value))}
+                      className="w-full appearance-none bg-transparent text-[14.5px] font-extrabold text-[#12242f] outline-none"
+                    >
+                      {payees.map((p, idx) => (
+                        <option key={`${p.name}-${idx}`} value={idx}>
+                          {p.name} ({p.acct})
+                        </option>
+                      ))}
+                    </select>
+                    {payee && <p className="mt-0.5 text-[13.5px] text-[#5b6770]">{payee.delivery}</p>}
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddingPayee(!addingPayee)}
+                className="shrink-0 rounded-full border border-[#007db6] px-3 py-1 text-[11.5px] font-bold text-[#007db6]"
               >
-                {PAYEES_LIST.map((p, idx) => (
-                  <option key={p.name} value={idx}>
-                    {p.name} ({p.acct})
-                  </option>
-                ))}
-              </select>
-              <p className="mt-0.5 text-[13.5px] text-[#5b6770]">{payee.delivery}</p>
+                {addingPayee ? "Cancel" : "+ Add Payee"}
+              </button>
             </div>
-            <ChevronDown className="h-4.5 w-4.5 shrink-0 text-[#8a97a1]" />
+
+            {addingPayee && (
+              <div className="mt-3 grid gap-2 border-t border-[#eef1f4] pt-3 sm:grid-cols-[1fr_110px_auto]">
+                <input
+                  value={newPayeeName}
+                  onChange={(e) => setNewPayeeName(e.target.value)}
+                  placeholder="Biller or payee name"
+                  className="h-9 rounded-md border border-[#cfd8de] px-2.5 text-[13px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  value={newPayeeAcct}
+                  onChange={(e) => setNewPayeeAcct(e.target.value)}
+                  placeholder="Acct # (opt)"
+                  className="h-9 rounded-md border border-[#cfd8de] px-2.5 text-[13px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <button
+                  type="button"
+                  onClick={saveNewPayee}
+                  className="h-9 rounded-md bg-[#007db6] px-3 text-[12px] font-bold text-white"
+                >
+                  Save Payee
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="h-2.5 bg-[#f0f2f4]" aria-hidden />
@@ -1332,8 +1448,8 @@ export function AlertsScreen({
         id: "transfer",
         title: "Account Transfer Alerts",
         total: 7,
-        enabled: 1,
-        on: true,
+        enabled: 0,
+        on: false,
         threshold: "$500.00",
         channel: "Push & Email",
       },
@@ -1341,8 +1457,8 @@ export function AlertsScreen({
         id: "balance",
         title: "Balance Alerts",
         total: 3,
-        enabled: 1,
-        on: true,
+        enabled: 0,
+        on: false,
         threshold: "$250.00",
         channel: "SMS & Push",
       },
@@ -1428,7 +1544,7 @@ export function AlertsScreen({
             </select>
             <span className="flex shrink-0 items-center gap-1.5 text-[14px] text-[#12242f]">
               <span className="max-w-[110px] truncate">
-                Available {formatCurrency(account.available)}
+                Available {formatCurrency(account?.available ?? 0)}
               </span>
               <ChevronDown className="h-4 w-4 text-[#5b6770]" />
             </span>
@@ -1538,16 +1654,8 @@ function PencilIcon({ className }: { className?: string }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 5. DELIVERY PREFERENCES (Matches Screenshot 6 + All Missing Values) */
+/* 5. DELIVERY PREFERENCES                                             */
 /* ------------------------------------------------------------------ */
-
-const DELIVERY_ROWS = [
-  { id: "checking", label: "PERSONAL CHECKING - *4821" },
-  { id: "household", label: "HOUSEHOLD CHECKING- *6102" },
-  { id: "basic", label: "BASIC CHECKING- *3319" },
-  { id: "savings", label: "PERSONAL SAVINGS- *7104" },
-  { id: "business-checking", label: "BUSINESS CHECKING- *9340" },
-];
 
 export function DeliveryScreen({
   accounts,
@@ -1556,13 +1664,10 @@ export function DeliveryScreen({
   accounts: AccountRecord[];
   onClose: () => void;
 }) {
-  const deliveryRows =
-    accounts.length > 0
-      ? accounts.map((a) => ({
-          id: a.id,
-          label: `${mobileAccountOptionLabel(a)} - *${a.mask.slice(-4)}`,
-        }))
-      : DELIVERY_ROWS;
+  const deliveryRows = accounts.map((a) => ({
+    id: a.id,
+    label: `${mobileAccountOptionLabel(a)} - *${a.mask.slice(-4)}`,
+  }));
   const savedDelivery = getCachedStateValue<{
     email?: string;
     enableAll?: boolean;
@@ -1669,11 +1774,10 @@ export function DeliveryScreen({
           ))}
         </div>
 
-        {/* Portfolio name (redacted in screenshot, now populated) */}
         <p className="mt-6 text-[13.5px] text-[#3c4c58]">
           Portfolio:{" "}
           <strong className="font-bold text-[#12242f]">
-            {getActiveCustomerProfile().name.toUpperCase()} — PERSONAL &amp; COMMERCIAL
+            {getActiveCustomerProfile().name.toUpperCase()}
           </strong>
         </p>
 

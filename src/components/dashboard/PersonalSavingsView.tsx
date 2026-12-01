@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   formatCurrency,
   INITIAL_SAVINGS_GOALS,
@@ -6,6 +6,7 @@ import {
   type SavingsGoal,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { parseLedgerTimestamp } from "../../lib/activeCustomer";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
@@ -40,13 +41,13 @@ export function PersonalSavingsView({
   const [monthlyDeposit, setMonthlyDeposit] = useState(1500);
   const [months, setMonths] = useState(24);
 
-  // Auto-save toggles
+  // Auto-save toggles (default off unless enabled by user)
   const initialPrefs = getCachedStateValue<{ monthlyAutoSave?: boolean; roundUps?: boolean }>(
     SAVINGS_PREFS_KEY,
     {},
   );
-  const [monthlyAutoSave, setMonthlyAutoSave] = useState(initialPrefs.monthlyAutoSave !== false);
-  const [roundUps, setRoundUps] = useState(initialPrefs.roundUps !== false);
+  const [monthlyAutoSave, setMonthlyAutoSave] = useState(Boolean(initialPrefs.monthlyAutoSave));
+  const [roundUps, setRoundUps] = useState(Boolean(initialPrefs.roundUps));
 
   useEffect(() => {
     const refresh = () => {
@@ -55,8 +56,8 @@ export function PersonalSavingsView({
         SAVINGS_PREFS_KEY,
         {},
       );
-      setMonthlyAutoSave(prefs.monthlyAutoSave !== false);
-      setRoundUps(prefs.roundUps !== false);
+      setMonthlyAutoSave(Boolean(prefs.monthlyAutoSave));
+      setRoundUps(Boolean(prefs.roundUps));
     };
     window.addEventListener("boc-db-hydrated", refresh);
     window.addEventListener("storage", refresh);
@@ -88,10 +89,34 @@ export function PersonalSavingsView({
   const projectedInterest = Math.max(0, projected - startingPrincipal - totalPrincipalAdded);
   const annualYieldEstimate = Math.max(0, account.balance) * (apy / 100);
 
+  const ytdInterest = useMemo(() => {
+    const curYear = new Date().getUTCFullYear();
+    return transactions
+      .filter((t) => {
+        if (t.accountId !== account.id || t.amount <= 0) return false;
+        const isInterest =
+          t.method === "Interest" ||
+          t.category.toLowerCase().includes("interest") ||
+          t.merchant.toLowerCase().includes("interest");
+        if (!isInterest) return false;
+        const ts = parseLedgerTimestamp(t.date);
+        return ts ? new Date(ts).getUTCFullYear() === curYear : true;
+      })
+      .reduce((s, t) => s + t.amount, 0);
+  }, [transactions, account.id]);
+
+  const nextCreditLabel = useMemo(() => {
+    const now = new Date();
+    const mEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0));
+    return mEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  }, []);
+
   const addGoal = (e: FormEvent) => {
     e.preventDefault();
     const targetNum = Number.parseFloat(newTarget);
     if (!newName.trim() || Number.isNaN(targetNum) || targetNum <= 0) return;
+    const targetDt = new Date();
+    targetDt.setUTCFullYear(targetDt.getUTCFullYear() + 1);
     const nextGoals: SavingsGoal[] = [
       ...goals,
       {
@@ -99,7 +124,7 @@ export function PersonalSavingsView({
         name: newName.trim(),
         target: targetNum,
         saved: 0,
-        targetDate: "Dec 2027",
+        targetDate: targetDt.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
         monthlyAuto: 250,
       },
     ];
@@ -120,14 +145,14 @@ export function PersonalSavingsView({
         accentLabel="High-Yield Savings"
         rightStats={[
           { label: "Current Yield", value: `${apy.toFixed(2)}% APY*`, sub: "Compounded daily" },
-          { label: "Interest Earned YTD", value: "$403.03", sub: "Next credit Mar 25" },
+          { label: "Interest Earned YTD", value: formatCurrency(ytdInterest), sub: `Next credit ${nextCreditLabel}` },
           { label: "Est. 12-Mo Interest", value: formatCurrency(annualYieldEstimate), sub: "At current balance" },
         ]}
         actions={
           <>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "transfer", defaultFrom: "checking", defaultTo: "savings" })}
+              onClick={() => onOpenModal({ kind: "transfer", defaultTo: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full bg-[#007db6] px-5 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c]"
             >
               <TransferIcon className="h-4 w-4" />
@@ -135,11 +160,11 @@ export function PersonalSavingsView({
             </button>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: "transfer", defaultFrom: "savings", defaultTo: "checking" })}
+              onClick={() => onOpenModal({ kind: "transfer", defaultFrom: account.id })}
               className="inline-flex items-center gap-2 rounded-sm rounded-full border border-[#cdd7de] bg-white px-5 py-2.5 text-[12px] font-bold text-[#12242f] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
             >
               <TransferIcon className="h-4 w-4 text-[#007db6]" />
-              Transfer to Checking
+              Transfer From Savings
             </button>
           </>
         }
@@ -336,7 +361,11 @@ export function PersonalSavingsView({
               <div className="flex items-center justify-between gap-3 rounded-sm border border-[#e5eaee] p-3.5">
                 <div>
                   <p className="text-xs font-bold text-[#011a29]">Monthly Auto-Transfer</p>
-                  <p className="text-[10.5px] text-[#5b6770]">$1,500 on the 11th from Checking •••• 4821</p>
+                  <p className="text-[10.5px] text-[#5b6770]">
+                    {monthlyAutoSave
+                      ? "Recurring monthly transfer from linked deposit account"
+                      : "Turn on to schedule automatic monthly savings transfers"}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -379,7 +408,7 @@ export function PersonalSavingsView({
             </div>
           </div>
 
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
 
           <div className="flex items-start gap-3 rounded-sm border border-[#d6e9f2] bg-[#eef7fb] p-4 text-[11px] text-[#2c5266]">
             <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#007db6]" />

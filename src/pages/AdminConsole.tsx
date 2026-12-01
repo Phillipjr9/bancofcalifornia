@@ -35,15 +35,13 @@ import {
 import {
   ADMIN_CUSTOMERS,
   ADMIN_STAFF,
-  DEPOSIT_TREND,
   SEED_AUDIT,
   SYSTEM_STATUS,
-  WEEKLY_VOLUME,
   type AdminCustomer,
   type AdminStaff,
   type AuditEntry,
 } from "../data/adminData";
-import { localIsoDate } from "../lib/activeCustomer";
+import { localIsoDate, parseLedgerTimestamp } from "../lib/activeCustomer";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
 import {
   clearDatabaseState,
@@ -124,7 +122,15 @@ const NAV_ITEMS: { id: AdminSection; label: string; icon: typeof GridIcon }[] = 
 ];
 
 const SECTION_META: Record<AdminSection, { title: string; sub: string }> = {
-  overview: { title: "Operations Overview", sub: "Bank-wide snapshot · Wednesday, February 25, 2026" },
+  overview: {
+    title: "Operations Overview",
+    sub: `Bank-wide snapshot · ${new Date().toLocaleDateString("en-US", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    })}`,
+  },
   customers: { title: "Customer Management", sub: "Search, review, and manage customer relationships" },
   accounts: { title: "Account Administration", sub: "All deposit, credit, and loan accounts on the core" },
   "external-accounts": { title: "Linked External Accounts", sub: "Super Admin control · inspect routing/account details, approve or revoke external ACH links" },
@@ -210,7 +216,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readSharedState(SHARED_ACCOUNTS_KEY, []));
   const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readSharedState(SHARED_TRANSACTIONS_KEY, []));
-  const [externalLinks, setExternalLinks] = useState<LinkedExternalAccount[]>(() => getLinkedExternalAccounts());
+  const [externalLinks, setExternalLinks] = useState<LinkedExternalAccount[]>(() =>
+    getLinkedExternalAccounts({ all: true }),
+  );
   const [externalStatusFilter, setExternalStatusFilter] = useState<"all" | "Active" | "Revoked">("all");
   const [selectedExternalLink, setSelectedExternalLink] = useState<LinkedExternalAccount | null>(null);
   const [revokingExternalLink, setRevokingExternalLink] = useState<LinkedExternalAccount | null>(null);
@@ -232,10 +240,16 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [adjustDirection, setAdjustDirection] = useState<"credit" | "debit">("credit");
   const [adjustMemo, setAdjustMemo] = useState("");
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
-  const [adminMessages, setAdminMessages] = useState<SecureMessage[]>(() => loadSecureMessages());
+  const [adminMessages, setAdminMessages] = useState<SecureMessage[]>(() =>
+    loadSecureMessages({ all: true }),
+  );
   const [adminReplyDraft, setAdminReplyDraft] = useState("");
 
-  const [historyStart, setHistoryStart] = useState("2021-11-30");
+  const [historyStart, setHistoryStart] = useState(() => {
+    const d = new Date();
+    d.setUTCFullYear(d.getUTCFullYear() - 1);
+    return localIsoDate(d);
+  });
   const [historyEnd, setHistoryEnd] = useState(() => localIsoDate());
   const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("daily");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
@@ -324,7 +338,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       {
         id: `AUD-${9100 + prev.length}`,
         time: "Just now",
-        actor: activeAdmin?.name ?? "Alex Mercer",
+        actor: activeAdmin?.name ?? "System Administrator",
         action,
         detail,
         severity,
@@ -421,7 +435,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const deleteExternalAccountAdmin = (ext: LinkedExternalAccount) => {
     if (!isSuperAdmin) return;
-    const updated = removeLinkedExternalAccount(ext.id);
+    const updated = removeLinkedExternalAccount(ext.id, { all: true });
     setExternalLinks(updated);
     if (selectedExternalLink?.id === ext.id) setSelectedExternalLink(null);
     if (revokingExternalLink?.id === ext.id) setRevokingExternalLink(null);
@@ -534,6 +548,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       creditLimit: tpl.kind === "credit" ? 25000 : undefined,
       status: "Active",
       entityName: newCustomer.name.trim(),
+      customerId: id,
+      ownerEmail: newCustomer.email.trim(),
       openedDate,
       monthlyFee: "$0.00 / mo",
     }));
@@ -551,14 +567,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         { merchant: "Merchant Refund · Credit", category: "Refunds", method: "Debit Card" as const, memo: "Card Merchant Refund" },
       ];
       const purchaseMerchants = [
-        { merchant: "Whole Foods Market", category: "Groceries", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
-        { merchant: "Starbucks Coffee #1842", category: "Dining", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
-        { merchant: "Chevron Station #412", category: "Fuel & Transit", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
-        { merchant: "Southern California Edison", category: "Utilities", method: "ACH" as const, memo: "Recurring Utility Payment" },
-        { merchant: "Amazon Marketplace", category: "Retail", method: "Debit Card" as const, memo: "Online Debit Purchase" },
-        { merchant: "Trader Joe's #148", category: "Groceries", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
-        { merchant: "AT&T Wireless Autopay", category: "Telecom", method: "ACH" as const, memo: "Monthly Autopay" },
-        { merchant: "Target Store #2291", category: "Retail", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Grocery Market Purchase", category: "Groceries", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Coffee Shop Purchase", category: "Dining", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Fuel & Transit Station", category: "Fuel & Transit", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Municipal Utility Service", category: "Utilities", method: "ACH" as const, memo: "Recurring Utility Payment" },
+        { merchant: "Online Retail Purchase", category: "Retail", method: "Debit Card" as const, memo: "Online Debit Purchase" },
+        { merchant: "Neighborhood Market", category: "Groceries", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
+        { merchant: "Wireless Telecom Autopay", category: "Telecom", method: "ACH" as const, memo: "Monthly Autopay" },
+        { merchant: "General Merchandise Store", category: "Retail", method: "Debit Card" as const, memo: "POS Debit Card Purchase" },
       ];
       const perAccountCount: Record<string, number> = {};
       const cursor = new Date(opened);
@@ -679,6 +695,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter a valid name, balance, and opening date within the past 10 years.");
       return;
     }
+    const ownerTrimmed = newAccount.owner.trim();
+    const matchedCust = customers.find(
+      (c) =>
+        c.name.trim().toLowerCase() === ownerTrimmed.toLowerCase() ||
+        c.email.trim().toLowerCase() === ownerTrimmed.toLowerCase() ||
+        c.id.toLowerCase() === ownerTrimmed.toLowerCase(),
+    );
     const id = `admin-${Date.now()}`;
     const account: AccountRecord = {
       id: id as AccountRecord["id"],
@@ -686,14 +709,17 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       kind: newAccount.kind,
       name: newAccount.name.trim(),
       shortName: newAccount.name.trim(),
-      subtitle: `${newAccount.owner} · Banc of California`,
+      subtitle: `${matchedCust?.name ?? ownerTrimmed} · Banc of California`,
       mask: `•••• ${String(Math.floor(1000 + Math.random() * 9000))}`,
       fullAccountNumber: `4028${Math.floor(100000 + Math.random() * 900000)}`,
       routingNumber: "122238200",
       balance,
       available: balance,
+      originalPrincipal: newAccount.kind === "loan" || newAccount.name.toLowerCase().includes("cd") ? balance : undefined,
       status: "Active",
-      entityName: newAccount.owner,
+      entityName: matchedCust?.name ?? ownerTrimmed,
+      customerId: matchedCust?.id,
+      ownerEmail: matchedCust?.email,
       openedDate: newAccount.openedDate,
       monthlyFee: "$0.00 / mo",
     };
@@ -748,12 +774,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       { merchant: "Merchant Services Settlement", category: "Deposits", memo: "Daily Batch Settlement" },
     ];
     const purchaseMerchants = [
-      { merchant: "Whole Foods Market", category: "Groceries", memo: "POS Debit Card Purchase" },
-      { merchant: "Chevron Station #412", category: "Fuel & Transit", memo: "POS Debit Card Purchase" },
-      { merchant: "Pacific Coast Roasters", category: "Dining", memo: "Card Purchase · Irvine CA" },
-      { merchant: "Southern California Edison", category: "Utilities", memo: "Recurring Utility Payment" },
-      { merchant: "Amazon Marketplace", category: "Retail", memo: "Online Debit Purchase" },
-      { merchant: "Trader Joe's #148", category: "Groceries", memo: "POS Debit Card Purchase" },
+      { merchant: "Grocery Market Purchase", category: "Groceries", memo: "POS Debit Card Purchase" },
+      { merchant: "Fuel & Transit Station", category: "Fuel & Transit", memo: "POS Debit Card Purchase" },
+      { merchant: "Coffee & Dining Purchase", category: "Dining", memo: "POS Card Purchase" },
+      { merchant: "Municipal Utility Service", category: "Utilities", memo: "Recurring Utility Payment" },
+      { merchant: "Online Retail Purchase", category: "Retail", memo: "Online Debit Purchase" },
+      { merchant: "Neighborhood Market", category: "Groceries", memo: "POS Debit Card Purchase" },
     ];
     const stepDays = historyCadence === "daily" ? 1 : historyCadence === "weekly" ? 7 : historyCadence === "monthly" ? 30 : 365;
     const maxEvents = 10000;
@@ -1229,22 +1255,22 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       setStaff(readDemoState("staff-v2", ADMIN_STAFF));
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
-      setExternalLinks(getLinkedExternalAccounts());
-      setAdminMessages(loadSecureMessages());
+      setExternalLinks(getLinkedExternalAccounts({ all: true }));
+      setAdminMessages(loadSecureMessages({ all: true }));
       setAudit(readDemoState("audit-v2", SEED_AUDIT));
     };
     const onExternalUpdated = () => {
-      setExternalLinks(getLinkedExternalAccounts());
+      setExternalLinks(getLinkedExternalAccounts({ all: true }));
     };
     const onMessagesUpdated = () => {
-      setAdminMessages(loadSecureMessages());
+      setAdminMessages(loadSecureMessages({ all: true }));
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === EXTERNAL_ACCOUNTS_KEY) {
-        setExternalLinks(getLinkedExternalAccounts());
+        setExternalLinks(getLinkedExternalAccounts({ all: true }));
       }
       if (event.key === SECURE_MESSAGES_KEY) {
-        setAdminMessages(loadSecureMessages());
+        setAdminMessages(loadSecureMessages({ all: true }));
       }
     };
     window.addEventListener("boc-db-hydrated", onHydrated);
@@ -1459,10 +1485,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
           <div className="border-t border-white/10 p-4">
             <div className="flex items-center gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#007db6] font-display text-[12px] font-bold text-white">
-                {initials(activeAdmin?.name ?? "Alex Mercer")}
+                {initials(activeAdmin?.name ?? "System Administrator")}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-bold">{activeAdmin?.name ?? "Alex Mercer"}</p>
+                <p className="truncate text-[12.5px] font-bold">{activeAdmin?.name ?? "System Administrator"}</p>
                 <p className="truncate text-[10.5px] text-[#7ed3f2]">
                   {isSuperAdmin ? "Super Admin" : `Limited · ${activeAdmin?.role}`}
                 </p>
@@ -1541,7 +1567,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   )}
                 </button>
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#001b2c] font-display text-[11px] font-bold text-white lg:hidden">
-                  AM
+                  {initials(activeAdmin?.name ?? "System Administrator")}
                 </span>
               </div>
             </div>
@@ -1598,6 +1624,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 customerCount={customers.length}
                 totalDeposits={totalDeposits}
                 transactionCount={adminTransactions.length}
+                adminAccounts={adminAccounts}
+                adminTransactions={adminTransactions}
                 pendingCount={pendingCount}
                 approvals={approvals}
                 audit={audit}
@@ -2024,6 +2052,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       e.preventDefault();
                       const text = adminReplyDraft.trim();
                       if (!text) return;
+                      const allExisting = loadSecureMessages({ all: true });
+                      const lastCustomerMsg = [...allExisting].reverse().find((m) => m.customerId);
+                      const targetCustomerId = lastCustomerMsg?.customerId ?? customers[0]?.id;
+                      const targetCustomerName = lastCustomerMsg?.customerName ?? customers[0]?.name;
                       const reply: SecureMessage = {
                         id: `m-admin-${Date.now()}`,
                         from: "team",
@@ -2033,8 +2065,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           minute: "2-digit",
                         })}`,
                         body: text,
+                        customerId: targetCustomerId,
+                        customerName: targetCustomerName,
                       };
-                      const nextMsgs = [...loadSecureMessages(), reply];
+                      const nextMsgs = [...allExisting, reply];
                       setAdminMessages(nextMsgs);
                       if (setCachedStateValue(SECURE_MESSAGES_KEY, nextMsgs) || hasHydrationAttempted()) {
                         syncKeyToDatabase(SECURE_MESSAGES_KEY, nextMsgs);
@@ -2241,16 +2275,42 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   </div>
                 )}
 
-                <div className="mb-6 grid gap-4 sm:grid-cols-3">
-                  <StatCard label="Active employee cards" value={String(cards.filter((c) => !c.frozen).length + 21)} sub={`${cards.length + 21} total incl. virtual cards`} icon={<AwardIcon className="h-4.5 w-4.5" />} />
-                  <StatCard
-                    label="Spend this cycle"
-                    value={formatCurrency(cards.reduce((s, c) => s + c.monthSpend, 0))}
-                    sub="Across primary employee cards"
-                    icon={<TrendingUpIcon className="h-4.5 w-4.5" />}
-                  />
-                  <StatCard label="Rewards outstanding" value="148,920 pts" sub="≈ $1,489.20 in statement credits" icon={<AwardIcon className="h-4.5 w-4.5" />} />
-                </div>
+                {(() => {
+                  const activeCardsCount = cards.filter((c) => !c.frozen).length;
+                  const cardAccountIds = new Set(
+                    adminAccounts
+                      .filter((a) => a.id.includes("card") || a.name.toLowerCase().includes("card"))
+                      .map((a) => a.id),
+                  );
+                  const totalCardSpend = adminTransactions
+                    .filter((t) => cardAccountIds.has(t.accountId) && t.amount < 0)
+                    .reduce((s, t) => s + Math.abs(t.amount), 0);
+                  const computedPoints = Math.round(
+                    (totalCardSpend + cards.reduce((s, c) => s + c.monthSpend, 0)) * 2,
+                  );
+                  return (
+                    <div className="mb-6 grid gap-4 sm:grid-cols-3">
+                      <StatCard
+                        label="Active employee cards"
+                        value={String(activeCardsCount)}
+                        sub={`${cards.length} issued employee card${cards.length === 1 ? "" : "s"}`}
+                        icon={<AwardIcon className="h-4.5 w-4.5" />}
+                      />
+                      <StatCard
+                        label="Spend this cycle"
+                        value={formatCurrency(cards.reduce((s, c) => s + c.monthSpend, 0))}
+                        sub="Across issued employee cards"
+                        icon={<TrendingUpIcon className="h-4.5 w-4.5" />}
+                      />
+                      <StatCard
+                        label="Rewards accrued"
+                        value={`${computedPoints.toLocaleString()} pts`}
+                        sub={`≈ ${formatCurrency(computedPoints / 100)} in statement credits`}
+                        icon={<AwardIcon className="h-4.5 w-4.5" />}
+                      />
+                    </div>
+                  );
+                })()}
 
                 <div className="grid gap-4 md:grid-cols-2">
                   {filteredCards.map((c) => {
@@ -2465,7 +2525,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                       <h3 className="font-display text-[15px] font-bold text-[#12242f]">Administrators on duty</h3>
                       <ul className="mt-3 divide-y divide-[#f0f3f6]">
-                        {ADMIN_STAFF.map((s) => (
+                        {staff.map((s) => (
                           <li key={s.id} className="flex items-center gap-3 py-2.5">
                             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#eaf5fb] font-display text-[10px] font-bold text-[#007db6]">
                               {initials(s.name)}
@@ -3248,7 +3308,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           type="text"
                           value={newExternalLink.accountHolder}
                           onChange={(e) => setNewExternalLink({ ...newExternalLink, accountHolder: e.target.value })}
-                          placeholder={customers[0]?.name || "Jane Farell"}
+                          placeholder={customers[0]?.name || "Account holder full name"}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
                         />
                       </label>
@@ -3634,12 +3694,28 @@ export function AdminConsole({ section }: { section: AdminSection }) {
             )}
 
             <div className="mt-6 flex gap-2">
-              <a
-                href="#/dashboard"
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.localStorage.setItem(
+                      "boc-active-customer",
+                      JSON.stringify({
+                        id: selectedCustomer.id,
+                        name: selectedCustomer.name,
+                        email: selectedCustomer.email,
+                      }),
+                    );
+                  } catch {
+                    /* ignore */
+                  }
+                  setSelectedCustomer(null);
+                  navigate("#/dashboard");
+                }}
                 className="inline-flex items-center justify-center rounded-full bg-[#001b2c] px-5 py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#007db6]"
               >
                 Open user dashboard
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => toggleCustomerStatus(selectedCustomer.id)}
@@ -3876,6 +3952,8 @@ function OverviewSection({
   customerCount,
   totalDeposits,
   transactionCount,
+  adminAccounts,
+  adminTransactions,
   pendingCount,
   approvals,
   audit,
@@ -3892,6 +3970,8 @@ function OverviewSection({
   customerCount: number;
   totalDeposits: number;
   transactionCount: number;
+  adminAccounts: AccountRecord[];
+  adminTransactions: TransactionItem[];
   pendingCount: number;
   approvals: PendingBusinessApproval[];
   audit: AuditEntry[];
@@ -3906,6 +3986,56 @@ function OverviewSection({
   onGoAudit: () => void;
 }) {
   const pending = approvals.filter((a) => a.status === "pending");
+
+  const depositTrend = useMemo(() => {
+    const depositIds = new Set(adminAccounts.filter((a) => a.kind === "deposit").map((a) => a.id));
+    if (depositIds.size === 0) return [];
+    const now = new Date();
+    const months: { key: string; label: string; endTs: number }[] = [];
+    for (let offset = 11; offset >= 0; offset--) {
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
+      const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset + 1, 0, 23, 59, 59));
+      const key = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, "0")}`;
+      const label = start.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+      months.push({ key, label, endTs: end.getTime() });
+    }
+    const depositTxs = adminTransactions.filter((t) => depositIds.has(t.accountId));
+    if (depositTxs.length === 0 && totalDeposits === 0) return [];
+
+    return months.map((m, idx) => {
+      if (idx === months.length - 1) {
+        return { month: m.label, deposits: Math.max(0, Math.round(totalDeposits * 100) / 100) };
+      }
+      const afterSum = depositTxs
+        .filter((t) => parseLedgerTimestamp(t.date) > m.endTs)
+        .reduce((s, t) => s + t.amount, 0);
+      const historicalBal = Math.max(0, Math.round((totalDeposits - afterSum) * 100) / 100);
+      return { month: m.label, deposits: historicalBal };
+    });
+  }, [adminAccounts, adminTransactions, totalDeposits]);
+
+  const weeklyVolume = useMemo(() => {
+    if (adminTransactions.length === 0) return [];
+    const now = new Date();
+    const buckets: { iso: string; day: string; count: number; volume: number }[] = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset));
+      const iso = d.toISOString().slice(0, 10);
+      const day = d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+      buckets.push({ iso, day, count: 0, volume: 0 });
+    }
+    const map = new Map(buckets.map((b) => [b.iso, b]));
+    for (const tx of adminTransactions) {
+      const ts = parseLedgerTimestamp(tx.date);
+      if (!ts) continue;
+      const iso = new Date(ts).toISOString().slice(0, 10);
+      const bucket = map.get(iso);
+      if (!bucket) continue;
+      bucket.count += 1;
+      bucket.volume = Math.round((bucket.volume + Math.abs(tx.amount)) * 100) / 100;
+    }
+    return buckets.map(({ day, count, volume }) => ({ day, count, volume }));
+  }, [adminTransactions]);
 
   return (
     <div className="space-y-6">
@@ -3943,19 +4073,21 @@ function OverviewSection({
           <div className="flex items-center justify-between">
             <div>
               <h3 className="font-display text-[15px] font-bold text-[#12242f]">Deposit growth</h3>
-              <p className="text-[11.5px] text-[#7a8894]">Total deposits · last 12 months ($B)</p>
+              <p className="text-[11.5px] text-[#7a8894]">Total deposits · last 12 months</p>
             </div>
-            <Badge tone="green">▲ 10.3% YoY</Badge>
+            <Badge tone={totalDeposits > 0 ? "green" : "gray"}>
+              {totalDeposits > 0 ? "Live core balances" : "Awaiting deposits"}
+            </Badge>
           </div>
           <div className="mt-4">
-            <AreaChart data={DEPOSIT_TREND} format={(v) => `$${v.toFixed(2)}B`} />
+            <AreaChart data={depositTrend} format={(v) => formatCurrency(v)} />
           </div>
         </div>
 
         <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
           <h3 className="font-display text-[15px] font-bold text-[#12242f]">Transaction volume</h3>
           <p className="text-[11.5px] text-[#7a8894]">Transactions per day · last 7 days</p>
-          <VolumeBars data={WEEKLY_VOLUME} />
+          <VolumeBars data={weeklyVolume} />
         </div>
       </div>
 

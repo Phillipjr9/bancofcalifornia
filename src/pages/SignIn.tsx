@@ -6,7 +6,6 @@ import {
   hasHydrationAttempted,
   hydrateFromDatabase,
   setCachedStateValue,
-  syncKeyToDatabase,
 } from "../lib/dbSync";
 import { navigate } from "../lib/router";
 import {
@@ -33,115 +32,6 @@ type SignInCustomer = {
   segment?: "Personal" | "Business" | "Private";
 };
 
-function isJaneCustomer(customer: SignInCustomer): boolean {
-  const name = customer.name?.trim().toLowerCase();
-  const email = customer.email?.trim().toLowerCase();
-  const username = customer.username?.trim().toLowerCase();
-  return (
-    name === "jane farell" ||
-    email === "oldpink82@gmail.com" ||
-    username === "oldpink82@gmail.com"
-  );
-}
-
-function normalizeBusinessOnlyCustomers() {
-  try {
-    const list = getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []);
-    if (!Array.isArray(list) || list.length === 0) return;
-    let changed = false;
-    const updated = list.map((c) => {
-      if (!isJaneCustomer(c)) return c;
-      changed = changed || c.segment !== "Business";
-      return { ...c, segment: "Business" as const };
-    });
-    if (changed) {
-      setCachedStateValue("banc-admin:customers-v2", updated);
-      syncKeyToDatabase("banc-admin:customers-v2", updated);
-    }
-  } catch {
-    /* ignore storage parse errors */
-  }
-}
-
-function isBusinessOnlyCustomer(customer: SignInCustomer): boolean {
-  return customer.segment === "Business" || isJaneCustomer(customer);
-}
-
-type StoredAccount = {
-  id?: string;
-  group?: "personal" | "business";
-  name?: string;
-  shortName?: string;
-  subtitle?: string;
-};
-
-function normalizeBusinessCheckingAccount(customer: SignInCustomer) {
-  if (!isBusinessOnlyCustomer(customer)) return;
-  try {
-    const list = getCachedStateValue<StoredAccount[]>("boc-accounts-v2", []);
-    if (!Array.isArray(list) || list.length === 0) return;
-
-    let changed = false;
-    const updated = list.map((acc) => {
-      if (acc.id !== "checking") return acc;
-
-      const next: StoredAccount = {
-        ...acc,
-        group: "business",
-        shortName: "Business Checking",
-      };
-
-      if (!acc.name || /checking/i.test(acc.name)) {
-        next.name = "Business Advantage Checking";
-      }
-      if (!acc.subtitle || /personal/i.test(acc.subtitle)) {
-        next.subtitle = "Business · Operating Account";
-      }
-
-      changed =
-        changed ||
-        acc.group !== next.group ||
-        acc.shortName !== next.shortName ||
-        acc.name !== next.name ||
-        acc.subtitle !== next.subtitle;
-
-      return next;
-    });
-
-    if (changed) {
-      setCachedStateValue("boc-accounts-v2", updated);
-      syncKeyToDatabase("boc-accounts-v2", updated);
-    }
-  } catch {
-    /* ignore storage parse errors */
-  }
-}
-
-function isCustomerRestricted(inputUserId: string): boolean {
-  try {
-    const list = getCachedStateValue<{
-      id?: string;
-      name?: string;
-      email?: string;
-      username?: string;
-      status?: string;
-    }[]>("banc-admin:customers-v2", []);
-    if (!Array.isArray(list) || list.length === 0) return false;
-    const q = inputUserId.trim().toLowerCase();
-    const matched = list.find(
-      (c) =>
-        c.email?.toLowerCase() === q ||
-        c.username?.toLowerCase() === q ||
-        c.id?.toLowerCase() === q ||
-        c.name?.toLowerCase() === q ||
-        (q === "m.solano" && c.name?.toLowerCase().includes("marina solano")),
-    );
-    return matched ? matched.status === "Restricted" : false;
-  } catch {
-    return false;
-  }
-}
-
 export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const [mode, setMode] = useState<Mode>(initialPortal ?? "personal");
   const [userId, setUserId] = useState("");
@@ -154,26 +44,45 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const [lockError, setLockError] = useState<string | null>(null);
 
   useEffect(() => {
-    normalizeBusinessOnlyCustomers();
-  }, []);
-
-  useEffect(() => {
     if (!submitted) return;
     let target = "#/dashboard";
     if (mode === "business") {
       try {
-        const list = getCachedStateValue<{ id?: string; group?: string; kind?: string }[]>(
-          "boc-accounts-v2",
-          [],
-        );
-        const hasBizChecking = Array.isArray(list) && list.some((a) => a.id === "business-checking");
+        let activeCust: { id?: string; email?: string; name?: string } | null = null;
+        try {
+          const raw = window.localStorage.getItem("boc-active-customer");
+          if (raw) activeCust = JSON.parse(raw);
+        } catch {
+          /* ignore */
+        }
+        const list = getCachedStateValue<
+          {
+            id?: string;
+            group?: string;
+            kind?: string;
+            customerId?: string;
+            ownerEmail?: string;
+            entityName?: string;
+          }[]
+        >("boc-accounts-v2", []);
+        const owned = Array.isArray(list)
+          ? list.filter((a) => {
+              if (!activeCust) return true;
+              if (a.customerId && activeCust.id) return a.customerId === activeCust.id;
+              if (a.ownerEmail && activeCust.email)
+                return a.ownerEmail.toLowerCase() === activeCust.email.toLowerCase();
+              if (a.entityName && activeCust.name)
+                return a.entityName.toLowerCase() === activeCust.name.toLowerCase();
+              return false;
+            })
+          : [];
+        const hasBizChecking = owned.some((a) => a.id === "business-checking");
         if (hasBizChecking) {
           target = "#/dashboard/business-checking";
         } else {
-          const firstBiz = Array.isArray(list)
-            ? list.find((a) => a.group === "business" && a.kind === "deposit") ??
-              list.find((a) => a.group === "business")
-            : undefined;
+          const firstBiz =
+            owned.find((a) => a.group === "business" && a.kind === "deposit") ??
+            owned.find((a) => a.group === "business");
           target = firstBiz?.id ? `#/dashboard/${firstBiz.id}` : "#/dashboard";
         }
       } catch {
@@ -189,7 +98,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const validate = (): Errors => {
     const next: Errors = {};
     if (!userId.trim()) next.userId = "Enter your user ID to continue.";
-    else if (userId.trim().length < 4) next.userId = "User IDs are at least 4 characters.";
+    else if (userId.trim().length < 3) next.userId = "User IDs must be at least 3 characters.";
     if (!password) next.password = "Enter a password to continue.";
     else if (password.length < 8) next.password = "Passwords must be at least 8 characters.";
     return next;
@@ -198,20 +107,20 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLockError(null);
+    setRecoveryNotice(null);
     const next = validate();
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 
-    // On a fresh device/browser, ensure cloud customer & ledger state is hydrated before checking credentials
     if (!hasHydrationAttempted()) {
       await hydrateFromDatabase();
-      normalizeBusinessOnlyCustomers();
     }
 
-    // Check if credentials match a Super Admin or Limited Admin
+    const q = userId.trim().toLowerCase();
+
+    // 1. Check Super Admin or Limited Admin credentials
     try {
       const staffList = getCachedStateValue<AdminStaff[]>("banc-admin:staff-v2", ADMIN_STAFF);
-      const q = userId.trim().toLowerCase();
       const matchedAdmin = staffList.find(
         (s) =>
           (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
@@ -219,7 +128,9 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
       );
       if (matchedAdmin) {
         if (matchedAdmin.status === "Offline") {
-          setLockError("This administrator account is currently disabled. Contact a Super Admin to restore access.");
+          setLockError(
+            "This administrator account is currently disabled. Contact a Super Admin to restore access.",
+          );
           return;
         }
         setCachedStateValue("banc-admin:active-admin-id", matchedAdmin.id);
@@ -235,65 +146,57 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
       /* continue to customer sign-in */
     }
 
-    // Check created customer credentials in banc-admin:customers-v2
-    try {
-      const list = getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []);
-      if (Array.isArray(list) && list.length > 0) {
-        const q = userId.trim().toLowerCase();
-        const matchedCustomer = list.find(
+    // 2. Check registered customer credentials in banc-admin:customers-v2
+    const list = getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []);
+    const matchedCustomer = Array.isArray(list)
+      ? list.find(
           (c) =>
-            c.email?.toLowerCase() === q ||
-            c.username?.toLowerCase() === q ||
-            c.id?.toLowerCase() === q,
-        );
-        if (matchedCustomer) {
-          if (isBusinessOnlyCustomer(matchedCustomer) && mode !== "business") {
-            setLockError(
-              "This profile is configured for Business Online access only. Please switch to Business Online to continue.",
-            );
-            return;
-          }
-          if (matchedCustomer.status === "Restricted") {
-            setLockError(
-              "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
-            );
-            return;
-          }
-          if (matchedCustomer.password && matchedCustomer.password !== password) {
-            setErrors({ password: "Incorrect password for this account." });
-            return;
-          }
-          normalizeBusinessCheckingAccount(matchedCustomer);
-          try {
-            window.localStorage.setItem(
-              "boc-active-customer",
-              JSON.stringify({ id: matchedCustomer.id, name: matchedCustomer.name, email: matchedCustomer.email }),
-            );
-          } catch {
-            /* quota full — resolveActiveCustomer() still resolves via hydrated directory */
-          }
-          setSubmitted(true);
-          return;
-        }
-      }
-    } catch {
-      /* continue */
+            c.email?.trim().toLowerCase() === q ||
+            c.username?.trim().toLowerCase() === q ||
+            c.id?.trim().toLowerCase() === q,
+        )
+      : undefined;
+
+    if (!matchedCustomer) {
+      setErrors({
+        userId:
+          "No online banking profile matches that User ID or email. Open an account or ask an administrator to provision your profile.",
+      });
+      return;
     }
 
-    if (isCustomerRestricted(userId)) {
+    if (matchedCustomer.segment === "Business" && mode !== "business") {
+      setLockError(
+        "This profile is configured for Business Online access. Please switch to the Business Online tab above to continue.",
+      );
+      return;
+    }
+
+    if (matchedCustomer.status === "Restricted") {
       setLockError(
         "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
       );
       return;
     }
-    setSubmitted(true);
-  };
 
-  const fillDemo = () => {
-    setUserId("m.solano");
-    setPassword("Pacific2026!");
-    setErrors({});
-    setShowPassword(false);
+    if (!matchedCustomer.password || matchedCustomer.password !== password) {
+      setErrors({ password: "Incorrect password for this account." });
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(
+        "boc-active-customer",
+        JSON.stringify({
+          id: matchedCustomer.id,
+          name: matchedCustomer.name,
+          email: matchedCustomer.email,
+        }),
+      );
+    } catch {
+      /* quota full — resolveActiveCustomer() still resolves via hydrated directory */
+    }
+    setSubmitted(true);
   };
 
   return (
@@ -345,6 +248,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
                 onClick={() => {
                   setMode(m);
                   setErrors({});
+                  setLockError(null);
                 }}
                 className={`flex-1 rounded-sm px-4 py-2.5 text-[12px] font-extrabold uppercase tracking-[0.12em] transition-all ${
                   mode === m ? "bg-white text-[#011a29] shadow-sm" : "text-[#5b6770] hover:text-[#011a29]"
@@ -366,8 +270,11 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
           <form onSubmit={onSubmit} noValidate className="mt-6 space-y-5">
             {/* User ID */}
             <div>
-              <label htmlFor="userId" className="mb-1.5 block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
-                {mode === "personal" ? "User ID" : "Business User ID"}
+              <label
+                htmlFor="userId"
+                className="mb-1.5 block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]"
+              >
+                {mode === "personal" ? "User ID or Email" : "Business User ID or Email"}
               </label>
               <div className="relative">
                 <UserIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-[#8a979f]" />
@@ -382,7 +289,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
                   }}
                   aria-invalid={Boolean(errors.userId)}
                   aria-describedby={errors.userId ? "userId-error" : undefined}
-                  placeholder="Enter user ID"
+                  placeholder="Enter user ID or email"
                   className={`h-12 w-full rounded-sm border bg-white pl-11 pr-4 text-[15px] text-[#011a29] outline-none transition-colors placeholder:text-[#a9b3b9] focus:ring-2 focus:ring-[#007db6]/25 ${
                     errors.userId ? "border-[#b3261e]" : "border-[#c9d1d6] focus:border-[#007db6]"
                   }`}
@@ -398,17 +305,19 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
             {/* Password */}
             <div>
               <div className="mb-1.5 flex items-baseline justify-between gap-3">
-                <label htmlFor="password" className="block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]">
+                <label
+                  htmlFor="password"
+                  className="block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#011a29]"
+                >
                   Password
                 </label>
                 <button
                   type="button"
-                  onClick={() => {
-                    fillDemo();
+                  onClick={() =>
                     setRecoveryNotice(
-                      "Credentials have been filled in for sign-in recovery.",
-                    );
-                  }}
+                      "To reset your password, contact Banc of California Client Services at 877-770-BANC (2262) or ask an administrator to update your credentials.",
+                    )
+                  }
                   className="text-[11px] font-bold text-[#007db6] hover:underline"
                 >
                   Forgot password?
@@ -459,7 +368,9 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
                 />
                 <span
                   className={`flex h-4.5 w-4.5 items-center justify-center rounded-xs border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[#007db6]/40 ${
-                    remember ? "border-[#007db6] bg-[#007db6] text-white" : "border-[#9aa8b0] bg-white text-transparent"
+                    remember
+                      ? "border-[#007db6] bg-[#007db6] text-white"
+                      : "border-[#9aa8b0] bg-white text-transparent"
                   }`}
                   aria-hidden
                 >
@@ -471,12 +382,11 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
               </label>
               <button
                 type="button"
-                onClick={() => {
-                  fillDemo();
+                onClick={() =>
                   setRecoveryNotice(
-                    "Your saved User ID (m.solano) and password have been filled in.",
-                  );
-                }}
+                    "Your User ID is the username or email address you entered when opening your account.",
+                  )
+                }
                 className="text-[11px] font-bold text-[#007db6] hover:underline"
               >
                 Forgot user ID?
@@ -490,7 +400,7 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
               >
                 <LockKeyIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#b3261e]" />
                 <div>
-                  <p className="font-bold text-[#991b1b]">Online access restricted</p>
+                  <p className="font-bold text-[#991b1b]">Online access notice</p>
                   <p className="mt-0.5">{lockError}</p>
                 </div>
               </div>

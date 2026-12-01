@@ -1,8 +1,7 @@
 import { CheckServicesCard } from "./CheckServicesCard";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionAnimations";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  BUSINESS_CASHFLOW,
   formatCurrency,
   INITIAL_BUSINESS_APPROVALS,
   INITIAL_POSITIVE_PAY,
@@ -12,6 +11,7 @@ import {
   type PositivePayException,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { buildRollingCashFlow, parseLedgerTimestamp, resolveActiveCustomer } from "../../lib/activeCustomer";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
@@ -106,6 +106,37 @@ export function BusinessCheckingView({
     : pendingApprovalOutbound;
   const pendingWireCount = approvals.filter((a) => a.status === "pending" && a.type === "Wire").length;
 
+  const cashFlow = useMemo(() => buildRollingCashFlow(transactions, [account.id]), [transactions, account.id]);
+  const currentMonthItems = useMemo(() => {
+    const now = new Date();
+    const curY = now.getUTCFullYear();
+    const curM = now.getUTCMonth();
+    return transactions.filter((t) => {
+      if (t.accountId !== account.id) return false;
+      const ts = parseLedgerTimestamp(t.date);
+      if (!ts) return false;
+      const d = new Date(ts);
+      return d.getUTCFullYear() === curY && d.getUTCMonth() === curM;
+    }).length;
+  }, [transactions, account.id]);
+  const itemAllowance = 500;
+  const itemPct = Math.min(100, Math.round((currentMonthItems / itemAllowance) * 1000) / 10);
+  const signers = useMemo(() => {
+    if (TEAM_SIGNERS.length > 0) return TEAM_SIGNERS;
+    const active = resolveActiveCustomer();
+    const signerName = account.entityName || active.name;
+    if (!signerName || signerName === "Account Holder") return [];
+    return [
+      {
+        name: signerName,
+        role: "Primary Authorized Signer",
+        access: "Full Treasury & Wire Access",
+        wireLimit: "Dual-Control Policy",
+        active: true,
+      },
+    ];
+  }, [account.entityName]);
+
   const decideException = (id: string, decision: "approved" | "returned") => {
     persistExceptions(exceptions.map((ex) => (ex.id === id ? { ...ex, decision } : ex)));
     setConfirmingKey(null);
@@ -146,7 +177,7 @@ export function BusinessCheckingView({
         accentLabel="Business Advantage Checking"
         rightStats={[
           { label: "Pending Outbound", value: formatCurrency(pendingOutbound), sub: `${pendingWireCount} wire${pendingWireCount === 1 ? "" : "s"} in flight` },
-          { label: "Included Items", value: "142 / 500", sub: "0 overage fees this cycle" },
+          { label: "Included Items", value: `${currentMonthItems} / ${itemAllowance}`, sub: `${Math.max(0, currentMonthItems - itemAllowance)} overage items this cycle` },
           { label: "Treasury Controls", value: "Dual Control", sub: "Positive Pay Active" },
         ]}
         actions={
@@ -445,19 +476,19 @@ export function BusinessCheckingView({
           {/* Commercial Operating Cash Flow */}
           <CashFlowChart
             title="Commercial Operating Cash Flow"
-            subtitle="Receivables & merchant settlements vs. payroll, vendor wires & leases"
-            data={BUSINESS_CASHFLOW}
+            subtitle={`Rolling 6-month operating activity · ${account.name} ${account.mask}`}
+            data={cashFlow}
           />
 
           {/* Commercial Transaction Ledger */}
           <TransactionLedger
-            title="Business Checking Operating Ledger"
+            title={`${account.name} Operating Ledger`}
             transactions={transactions}
             accountMask={account.mask}
           />
         </div>
 
-        {/* Right Column: Signers + ERP Sync + Fee Tracker + Statements */}
+        {/* Right Column: Signers + Fee Tracker + Checks + Statements */}
         <div className="space-y-6">
           {/* Monthly Transaction Allowance & Analysis */}
           <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
@@ -469,14 +500,16 @@ export function BusinessCheckingView({
             </h3>
             <div className="mt-4">
               <div className="flex justify-between text-xs">
-                <span className="font-bold text-[#011a29]">142 of 500 free items used</span>
-                <span className="font-extrabold text-[#16794a]">28.4%</span>
+                <span className="font-bold text-[#011a29]">
+                  {currentMonthItems} of {itemAllowance} free items used
+                </span>
+                <span className="font-extrabold text-[#16794a]">{itemPct}%</span>
               </div>
               <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#e5eaee]">
-                <div className="h-full rounded-full bg-[#007db6]" style={{ width: "28.4%" }} />
+                <div className="h-full rounded-full bg-[#007db6]" style={{ width: `${itemPct}%` }} />
               </div>
               <p className="mt-2 text-[11px] text-[#5b6770]">
-                Unlimited electronic ACH credits & BancEdge merchant settlements included.
+                Unlimited electronic ACH credits &amp; merchant settlements included.
               </p>
             </div>
           </div>
@@ -489,61 +522,35 @@ export function BusinessCheckingView({
                   Entitlements & Governance
                 </p>
                 <h3 className="mt-0.5 font-display text-base font-extrabold text-[#011a29]">
-                  Authorized Team Signers
+                  Authorized Signers
                 </h3>
               </div>
               <UsersIcon className="h-5 w-5 text-[#007db6]" />
             </div>
-            <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
-              {TEAM_SIGNERS.map((member) => (
-                <li key={member.name} className="py-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#011a29]">{member.name}</span>
-                    <span className="rounded-xs bg-[#eef7fb] px-2 py-0.5 text-[10px] font-bold text-[#007db6]">
-                      {member.wireLimit}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-[#5b6770]">
-                    {member.role} · {member.access}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            {signers.length === 0 ? (
+              <p className="mt-3 text-xs text-[#5b6770]">No authorized signers configured yet.</p>
+            ) : (
+              <ul className="mt-4 divide-y divide-[#edf1f4] text-xs">
+                {signers.map((member) => (
+                  <li key={member.name} className="py-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#011a29]">{member.name}</span>
+                      <span className="rounded-xs bg-[#eef7fb] px-2 py-0.5 text-[10px] font-bold text-[#007db6]">
+                        {member.wireLimit}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[#5b6770]">
+                      {member.role} · {member.access}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Connected Accounting & Merchant Platforms */}
-          <div className="rounded-sm border border-[#dce3e8] bg-white p-5 shadow-xs">
-            <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
-              Connected Integrations
-            </p>
-            <h3 className="mt-0.5 font-display text-base font-extrabold text-[#011a29]">
-              ERP & Merchant Sync
-            </h3>
-            <div className="mt-3.5 space-y-2 text-xs">
-              {[
-                { name: "QuickBooks Online", status: "Synced 12m ago", connected: true },
-                { name: "BancEdge Merchant Portal", status: "Daily Batch Auto-Deposit", connected: true },
-                { name: "ADP Workforce Payroll", status: "NACHA Direct Feed", connected: true },
-              ].map((intg) => (
-                <div
-                  key={intg.name}
-                  className="flex items-center justify-between rounded-sm bg-[#f4f7f9] px-3 py-2.5"
-                >
-                  <div>
-                    <p className="font-bold text-[#011a29]">{intg.name}</p>
-                    <p className="text-[10.5px] text-[#5b6770]">{intg.status}</p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-[#16794a]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#16794a]" /> Live
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <CheckServicesCard account={account} transactions={transactions} />
 
-          <CheckServicesCard />
-
-          <StatementsCard accountName={`${account.name} ${account.mask}`} />
+          <StatementsCard accountName={`${account.name} ${account.mask}`} openedDate={account.openedDate} />
         </div>
       </div>
 

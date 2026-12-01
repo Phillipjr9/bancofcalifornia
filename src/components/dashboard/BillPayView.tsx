@@ -28,22 +28,7 @@ type Payee = {
 const BILLPAY_PAYEES_KEY = "boc-billpay-payees-v1";
 const BILLPAY_SCHEDULED_KEY = "boc-billpay-scheduled-v1";
 
-const INITIAL_PAYEES: Payee[] = [
-  {
-    id: "pay-sce",
-    name: "Southern California Edison",
-    acct: "*3391",
-    delivery: "2 days to deliver",
-    category: "Utilities",
-  },
-  {
-    id: "pay-cox",
-    name: "Cox Business Fiber",
-    acct: "*9012",
-    delivery: "2 days to deliver",
-    category: "Telecom",
-  },
-];
+const INITIAL_PAYEES: Payee[] = [];
 
 type Scheduled = {
   id: string;
@@ -68,7 +53,7 @@ export function BillPayView({
   const depositAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
   const [payees, setPayees] = useState<Payee[]>(() => {
     const cached = getCachedStateValue<Payee[]>(BILLPAY_PAYEES_KEY, INITIAL_PAYEES);
-    return Array.isArray(cached) && cached.length > 0 ? cached : INITIAL_PAYEES;
+    return Array.isArray(cached) ? cached : INITIAL_PAYEES;
   });
   const [scheduled, setScheduled] = useState<Scheduled[]>(() => {
     const cached = getCachedStateValue<Scheduled[]>(BILLPAY_SCHEDULED_KEY, INITIAL_SCHEDULED);
@@ -83,7 +68,7 @@ export function BillPayView({
   useEffect(() => {
     const refreshFromStore = () => {
       const nextPayees = getCachedStateValue<Payee[]>(BILLPAY_PAYEES_KEY, INITIAL_PAYEES);
-      if (Array.isArray(nextPayees) && nextPayees.length > 0) {
+      if (Array.isArray(nextPayees)) {
         setPayees(nextPayees);
       }
       const nextScheduled = getCachedStateValue<Scheduled[]>(BILLPAY_SCHEDULED_KEY, INITIAL_SCHEDULED);
@@ -280,13 +265,23 @@ export function BillPayView({
                   onChange={(e) => setPayeeId(e.target.value)}
                   className="h-11 w-full rounded-lg border border-[#d5dde3] bg-white px-3 text-[13px] font-semibold text-[#12242f] outline-none focus:border-[#007db6]"
                 >
-                  {payees.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.acct})
-                    </option>
-                  ))}
+                  {payees.length === 0 ? (
+                    <option value="">Add a payee below to begin</option>
+                  ) : (
+                    payees.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.acct})
+                      </option>
+                    ))
+                  )}
                 </select>
-                {payee && <span className="mt-1 block text-[11px] text-[#7a8894]">{payee.delivery}</span>}
+                {payee ? (
+                  <span className="mt-1 block text-[11px] text-[#7a8894]">{payee.delivery}</span>
+                ) : (
+                  <span className="mt-1 block text-[11px] text-[#7a8894]">
+                    Add your first biller in the Payees card below.
+                  </span>
+                )}
               </label>
 
               <label className="block">
@@ -319,7 +314,7 @@ export function BillPayView({
                     className="h-11 w-full rounded-lg border border-[#d5dde3] pl-7 pr-3 font-display text-[14px] font-bold tabular-nums text-[#12242f] outline-none focus:border-[#007db6]"
                   />
                 </div>
-                {!valid && parsed > 0 && (
+                {!valid && parsed > 0 && payee && fromAcc && (
                   <span className="mt-1 block text-[11px] font-semibold text-[#b3261e]">
                     Exceeds available balance in {fromAcc.shortName}.
                   </span>

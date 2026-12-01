@@ -4,6 +4,7 @@ import {
   type AccountRecord,
   type TransactionItem,
 } from "../../../data/dashboardData";
+import { parseLedgerTimestamp, resolveActiveCustomer } from "../../../lib/activeCustomer";
 import type { AccountId } from "../../../lib/router";
 import type { ActionModalKind } from "../TransferModal";
 import {
@@ -68,10 +69,32 @@ function extractHolder(cardholder: string | undefined, fallback: string): string
   return cardholder.replace(/\s*\(.*?\)\s*$/, "").trim() || fallback;
 }
 
-function buildVirtualCards(transactions: TransactionItem[], fallbackLast4: string): VirtualCardItem[] {
+function deterministicDigits(seed: string, len: number): string {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const abs = Math.abs(h);
+  return String(abs).padStart(len, "0").slice(-len);
+}
+
+function defaultCardExpiry(openedDate?: string): string {
+  const ts = openedDate ? parseLedgerTimestamp(openedDate) : Date.now();
+  const d = new Date(ts || Date.now());
+  return `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String((d.getUTCFullYear() + 4) % 100).padStart(2, "0")}`;
+}
+
+function buildVirtualCards(
+  transactions: TransactionItem[],
+  fallbackLast4: string,
+  defaultHolder: string,
+  defaultExpiry: string,
+): VirtualCardItem[] {
   const grouped = new Map<string, { holder: string; last4: string; spent: number }>();
   for (const tx of transactions) {
-    const holder = extractHolder(tx.cardholder, "Corporate Card Holder");
+    if (!tx.cardholder) continue;
+    const holder = extractHolder(tx.cardholder, defaultHolder);
     const last4 = extractLast4(tx.cardholder, fallbackLast4);
     const key = `${holder}-${last4}`;
     const prev = grouped.get(key) ?? { holder, last4, spent: 0 };
@@ -79,42 +102,27 @@ function buildVirtualCards(transactions: TransactionItem[], fallbackLast4: strin
     grouped.set(key, prev);
   }
 
-  const built = Array.from(grouped.values())
+  return Array.from(grouped.values())
     .sort((a, b) => b.spent - a.spent)
     .map((row, idx) => {
       const floorLimit = Math.ceil(Math.max(1500, row.spent * 2) / 500) * 500;
       const type: VirtualCardItem["type"] =
         idx % 3 === 0 ? "Standard Card" : idx % 3 === 1 ? "Auto-Refill Card" : "Guest Access Card";
+      const mid4 = deterministicDigits(`${row.holder}-${row.last4}`, 4);
+      const cvc = deterministicDigits(`cvc-${row.last4}-${idx}`, 3);
       return {
         id: `vc-gen-${row.last4}-${idx}`,
         last4: row.last4,
-        fullNumber: `5684 9812 4571 ${row.last4}`,
+        fullNumber: `4532 8810 ${mid4} ${row.last4}`,
         holder: row.holder,
         limit: floorLimit,
         spent: Math.round(row.spent * 100) / 100,
-        expiry: "08/29",
-        cvc: "607",
-        zip: "92707",
+        expiry: defaultExpiry,
+        cvc,
+        zip: "—",
         type,
       };
     });
-
-  if (built.length > 0) return built;
-
-  return [
-    {
-      id: `vc-gen-${fallbackLast4}`,
-      last4: fallbackLast4,
-      fullNumber: `5684 9812 4571 ${fallbackLast4}`,
-      holder: "Corporate Card Holder",
-      limit: 5000,
-      spent: 0,
-      expiry: "08/29",
-      cvc: "607",
-      zip: "92707",
-      type: "Standard Card",
-    },
-  ];
 }
 
 function buildBudgetRows(transactions: CorpTxItem[]): BudgetRow[] {
@@ -140,6 +148,7 @@ function buildBudgetRows(transactions: CorpTxItem[]): BudgetRow[] {
 
 export function CorpCardApp({
   onGoHome,
+  account,
   accounts = [],
   transactions = [],
   onOpenClassicBanking,
@@ -148,6 +157,7 @@ export function CorpCardApp({
   embeddedInFrame = false,
 }: {
   onGoHome: () => void;
+  account?: AccountRecord;
   accounts?: AccountRecord[];
   transactions?: TransactionItem[];
   onOpenClassicBanking?: (
@@ -165,19 +175,47 @@ export function CorpCardApp({
   const [searchQuery, setSearchQuery] = useState("");
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<AccountRecord | null>(null);
+  const primaryCardAccount =
+    account ??
+    accounts.find((a) => a.id === "business-card" || a.name.toLowerCase().includes("card"));
+  const activeHolderName =
+    primaryCardAccount?.entityName || resolveActiveCustomer().name || "Account Holder";
   const fallbackCardDigits =
-    accounts.find((a) => a.id === "business-card")?.mask.replace(/\D/g, "") || "6954";
+    primaryCardAccount?.mask.replace(/\D/g, "").slice(-4) ||
+    primaryCardAccount?.fullAccountNumber.replace(/\D/g, "").slice(-4) ||
+    "0000";
+  const baseExpiry = useMemo(
+    () => defaultCardExpiry(primaryCardAccount?.openedDate),
+    [primaryCardAccount?.openedDate],
+  );
   const generatedVirtualCards = useMemo(
-    () => buildVirtualCards(transactions, fallbackCardDigits),
-    [transactions, fallbackCardDigits],
+    () => buildVirtualCards(transactions, fallbackCardDigits, activeHolderName, baseExpiry),
+    [transactions, fallbackCardDigits, activeHolderName, baseExpiry],
   );
   const [virtualCards, setVirtualCards] = useState<VirtualCardItem[]>(generatedVirtualCards);
-  const [selectedVirtual, setSelectedVirtual] = useState<VirtualCardItem>(generatedVirtualCards[0]);
+  const fallbackMasterVirtual: VirtualCardItem = useMemo(
+    () => ({
+      id: `vc-master-${fallbackCardDigits}`,
+      last4: fallbackCardDigits,
+      fullNumber: `4532 8810 ${deterministicDigits(activeHolderName, 4)} ${fallbackCardDigits}`,
+      holder: activeHolderName,
+      limit: primaryCardAccount?.creditLimit ?? 5000,
+      spent: primaryCardAccount?.balance ?? 0,
+      expiry: baseExpiry,
+      cvc: deterministicDigits(`cvc-${fallbackCardDigits}`, 3),
+      zip: "—",
+      type: "Standard Card",
+    }),
+    [fallbackCardDigits, activeHolderName, primaryCardAccount?.creditLimit, primaryCardAccount?.balance, baseExpiry],
+  );
+  const [selectedVirtual, setSelectedVirtual] = useState<VirtualCardItem>(
+    generatedVirtualCards[0] ?? fallbackMasterVirtual,
+  );
   const [editingVirtual, setEditingVirtual] = useState(false);
-  const [editHolder, setEditHolder] = useState("Rosa Draplin");
+  const [editHolder, setEditHolder] = useState(activeHolderName);
   const [editLimit, setEditLimit] = useState("2500");
-  const [editExpiry, setEditExpiry] = useState("08/25");
-  const [editZip, setEditZip] = useState("11216");
+  const [editExpiry, setEditExpiry] = useState(baseExpiry);
+  const [editZip, setEditZip] = useState("");
 
   const tabRefs = useRef<Record<CorpTab, HTMLButtonElement | null>>({
     overview: null,
@@ -202,10 +240,12 @@ export function CorpCardApp({
   }, [generatedVirtualCards]);
 
   useEffect(() => {
-    if (!selectedVirtual || !virtualCards.some((c) => c.id === selectedVirtual.id)) {
+    if (virtualCards.length > 0 && (!selectedVirtual || !virtualCards.some((c) => c.id === selectedVirtual.id))) {
       setSelectedVirtual(virtualCards[0]);
+    } else if (virtualCards.length === 0) {
+      setSelectedVirtual(fallbackMasterVirtual);
     }
-  }, [virtualCards, selectedVirtual]);
+  }, [virtualCards, selectedVirtual, fallbackMasterVirtual]);
 
   const openDetail = (card: VirtualCardItem) => {
     setSelectedVirtual(card);
@@ -214,16 +254,18 @@ export function CorpCardApp({
 
   const createVirtual = (type: VirtualCardItem["type"]) => {
     const rand4 = String(Math.floor(1000 + Math.random() * 9000));
+    const mid4 = String(Math.floor(1000 + Math.random() * 9000));
+    const cvc = String(Math.floor(100 + Math.random() * 900));
     const card: VirtualCardItem = {
       id: `vc-custom-${Date.now()}`,
       last4: rand4,
-      fullNumber: `5684 9812 4571 ${rand4}`,
-      holder: "Rosa Draplin",
+      fullNumber: `4532 8810 ${mid4} ${rand4}`,
+      holder: activeHolderName,
       limit: 2500,
       spent: 0,
-      expiry: "08/25",
-      cvc: "607",
-      zip: "11216",
+      expiry: baseExpiry,
+      cvc,
+      zip: "—",
       type,
     };
     setVirtualCards((prev) => [card, ...prev]);
@@ -231,12 +273,14 @@ export function CorpCardApp({
     setScreen("detail");
   };
 
-  const activeTitle = selectedAccount ? selectedAccount.shortName : "Corporate Card";
+  const activeTitle = selectedAccount
+    ? selectedAccount.shortName
+    : primaryCardAccount?.shortName ?? "Corporate Card";
   const activeDigits = selectedAccount
-    ? selectedAccount.mask.replace(/\D/g, "") || "6954"
+    ? selectedAccount.mask.replace(/\D/g, "").slice(-4) || fallbackCardDigits
     : fallbackCardDigits;
 
-  const focusedAccountId = selectedAccount?.id ?? accounts.find((a) => a.id === "business-card")?.id;
+  const focusedAccountId = selectedAccount?.id ?? primaryCardAccount?.id;
   const activeAccountTxs: CorpTxItem[] = transactions
     .filter((t) => (focusedAccountId ? t.accountId === focusedAccountId : true))
     .sort((a, b) => parseDateValue(b.date) - parseDateValue(a.date))
@@ -370,7 +414,7 @@ export function CorpCardApp({
           </div>
         )}
 
-        {/* Corporate Card 6954 Header + 4 Sub-Tabs (`Overview | Budgets | Virtual Cards | Transactions`) */}
+        {/* Corporate Card Header + 4 Sub-Tabs (`Overview | Budgets | Virtual Cards | Transactions`) */}
         {screen === "main" && (
           <>
             <div className="mt-2.5 flex items-center justify-between px-5 pb-1">
@@ -413,7 +457,7 @@ export function CorpCardApp({
               </div>
             </div>
 
-            {/* Optional Account Switcher Popover when `6954` pill is tapped */}
+            {/* Optional Account Switcher Popover when card digits pill is tapped */}
             {accountPickerOpen && (
               <div className="mx-4 mt-2 rounded-xl border border-[#e2e7ec] bg-[#f8fafc] p-2.5 text-xs shadow-sm">
                 <div className="mb-1.5 flex items-center justify-between px-1">
@@ -438,8 +482,10 @@ export function CorpCardApp({
                     !selectedAccount ? "bg-[#0d1f33] text-white" : "text-[#0d1f33] hover:bg-white"
                   }`}
                 >
-                  <span>Corporate Card (•••• 6954)</span>
-                  <span>{formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}</span>
+                  <span>
+                    {primaryCardAccount?.shortName ?? "Corporate Card"} (•••• {fallbackCardDigits})
+                  </span>
+                  <span>{formatCurrency(primaryCardAccount?.balance ?? 0)}</span>
                 </button>
                 {accounts.map((acc) => (
                   <button
@@ -523,12 +569,15 @@ export function CorpCardApp({
             {tab === "overview" && (
               <CorpOverview
                 selectedAccount={selectedAccount}
+                primaryCardAccount={primaryCardAccount}
+                budgetCount={budgetRows.length}
+                virtualCardCount={virtualCards.length}
+                cardDigits={fallbackCardDigits}
                 onOpenBudgets={() => setTab("budgets")}
                 onOpenVirtual={() => setTab("virtual")}
                 onOpenCardDetail={() => openDetail(selectedVirtual)}
                 onOpenClassicBanking={onOpenClassicBanking}
                 onOpenModal={onOpenModal}
-                accounts={accounts}
               />
             )}
             {tab === "budgets" && <CorpBudgets budgets={budgetRows} />}
@@ -1166,7 +1215,10 @@ function ChevronRightDark() {
 
 function CorpOverview({
   selectedAccount,
-  accounts,
+  primaryCardAccount,
+  budgetCount,
+  virtualCardCount,
+  cardDigits,
   onOpenBudgets,
   onOpenVirtual,
   onOpenCardDetail,
@@ -1174,7 +1226,10 @@ function CorpOverview({
   onOpenModal,
 }: {
   selectedAccount: AccountRecord | null;
-  accounts: AccountRecord[];
+  primaryCardAccount?: AccountRecord;
+  budgetCount: number;
+  virtualCardCount: number;
+  cardDigits: string;
   onOpenBudgets: () => void;
   onOpenVirtual: () => void;
   onOpenCardDetail: () => void;
@@ -1185,6 +1240,9 @@ function CorpOverview({
   onOpenModal?: (m: ActionModalKind) => void;
 }) {
   const [showHelp, setShowHelp] = useState(false);
+  const exposure = primaryCardAccount?.balance ?? 0;
+  const limit = primaryCardAccount?.creditLimit && primaryCardAccount.creditLimit > 0 ? primaryCardAccount.creditLimit : Math.max(exposure, 1);
+  const exposurePct = exposure > 0 ? Math.min(100, Math.round((exposure / limit) * 100)) : 0;
 
   return (
     <div className="boc-pop space-y-3.5 px-4 pt-4">
@@ -1220,13 +1278,15 @@ function CorpOverview({
 
         {showHelp && (
           <p className="mt-2.5 rounded-lg bg-[#f3f5f8] px-3 py-2 text-[11.5px] leading-snug text-[#52606d]">
-            Current Exposure reflects the combined unsettled balance across all active virtual and
-            physical employee cards tied to Corporate Card •••• 6954.
+            Current Exposure reflects the combined unsettled balance across active virtual and employee cards tied to card •••• {cardDigits}.
           </p>
         )}
 
         <div className="mt-4 h-3.5 w-full overflow-hidden rounded-full bg-[#f0f3f7]">
-          <div className="anim-bar-x h-full w-[44%] rounded-full bg-[#0f294a]" />
+          <div
+            className="anim-bar-x h-full rounded-full bg-[#0f294a]"
+            style={{ width: `${exposurePct}%` }}
+          />
         </div>
 
         <div className="mt-3 flex items-center justify-between">
@@ -1235,7 +1295,7 @@ function CorpOverview({
             {selectedAccount ? "Available Balance" : "Current Exposure"}
           </p>
           <p className="text-[15px] font-bold tabular-nums text-[#0d1f33]">
-            {selectedAccount ? formatCurrency(selectedAccount.available) : formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
+            {selectedAccount ? formatCurrency(selectedAccount.available) : formatCurrency(exposure)}
           </p>
         </div>
       </div>
@@ -1248,7 +1308,7 @@ function CorpOverview({
       >
         <span className="text-[15px] font-bold text-[#0d1f33]">Budgets Created</span>
         <span className="flex items-center gap-2 text-[14px] font-semibold text-[#0088b8]">
-          6 Active
+          {budgetCount} Active
           <ChevronRightDark />
         </span>
       </button>
@@ -1261,7 +1321,7 @@ function CorpOverview({
       >
         <span className="text-[15px] font-bold text-[#0d1f33]">Virtual Cards Created</span>
         <span className="flex items-center gap-2 text-[14px] font-semibold text-[#0088b8]">
-          25 Active
+          {virtualCardCount} Active
           <ChevronRightDark />
         </span>
       </button>
