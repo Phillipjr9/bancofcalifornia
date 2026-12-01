@@ -162,9 +162,11 @@ export function MobileApp({
     setSelectedId(next.id);
   };
 
+  const hasCorpCard = orderedAccounts.some((a) => a.id === "business-card");
+
   return (
     <div className="flex min-h-screen flex-col bg-white">
-      {screen === "corp" ? (
+      {screen === "corp" && hasCorpCard ? (
         <CorpCardApp
           onGoHome={goToUserDashboard}
           accounts={orderedAccounts}
@@ -185,7 +187,10 @@ export function MobileApp({
         <>
           {screen === "home" && (
             <>
-              <MobileHeader onSignOut={onSignOut} onOpenCorp={() => setScreen("corp")} />
+              <MobileHeader
+                onSignOut={onSignOut}
+                onOpenCorp={hasCorpCard ? () => setScreen("corp") : () => setScreen("settings")}
+              />
               <FdicStrip />
             </>
           )}
@@ -265,6 +270,7 @@ export function MobileApp({
 
       {moreOpen && (
         <MoreSheet
+          hasCorpCard={hasCorpCard}
           onClose={() => setMoreOpen(false)}
           onAlerts={() => {
             setMoreOpen(false);
@@ -501,44 +507,46 @@ function HomeScreen({
         </div>
 
         <ul className="divide-y divide-[#e4e7eb]">
-          {/* Dedicated Corporate Card 6954 Row at the top of ACCOUNTS for 1-tap access */}
-          <li>
-            <button
-              type="button"
-              onClick={onOpenCorp}
-              className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
-                <span
-                  className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
-                  style={{
-                    background:
-                      "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
-                  }}
-                >
-                  <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
-                  <span className="flex items-center self-end">
-                    <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
-                    <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+          {/* Dedicated Corporate Card Row when the customer holds a corporate card */}
+          {accounts.some((a) => a.id === "business-card") && (
+            <li>
+              <button
+                type="button"
+                onClick={onOpenCorp}
+                className="flex w-full items-center justify-between gap-3 bg-[#f8fafc] px-4 py-4 text-left transition-colors active:bg-[#eef2f6]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-3 pr-2">
+                  <span
+                    className="relative flex h-7 w-11 shrink-0 items-start justify-between overflow-hidden rounded-[4px] p-1 shadow-2xs"
+                    style={{
+                      background:
+                        "radial-gradient(circle at 38% 52%, #005c8a 0%, #003b5c 55%, #002238 100%)",
+                    }}
+                  >
+                    <img src="/real/BOC-Gold-Rings.svg" alt="" className="h-2 w-2 object-contain" />
+                    <span className="flex items-center self-end">
+                      <span className="h-2 w-2 rounded-full bg-[#9ea1a5]" />
+                      <span className="-ml-0.5 h-2 w-2 rounded-full bg-[#d6d8db]" />
+                    </span>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
+                      CORPORATE CARD - {accounts.find((a) => a.id === "business-card")?.mask.slice(-4) ?? "6954"}
+                    </span>
+                    <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
+                      Virtual Cards, Budgets &amp; Transactions →
+                    </span>
                   </span>
                 </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-extrabold uppercase tracking-tight text-[#12242f]">
-                    CORPORATE CARD - 6954
+                <span className="shrink-0 text-right">
+                  <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
+                    {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
                   </span>
-                  <span className="mt-0.5 block text-[12px] font-semibold text-[#0069a6]">
-                    Virtual Cards, Budgets &amp; Transactions →
-                  </span>
+                  <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
                 </span>
-              </span>
-              <span className="shrink-0 text-right">
-                <span className="block text-[16px] font-medium tabular-nums text-[#12242f]">
-                  {formatCurrency(accounts.find((a) => a.id === "business-card")?.balance ?? 0)}
-                </span>
-                <span className="mt-0.5 block text-[12.5px] text-[#5b6770]">Current Exposure</span>
-              </span>
-            </button>
-          </li>
+              </button>
+            </li>
+          )}
 
           {visible.map((acc) => {
             const isLoan = acc.kind === "loan";
@@ -1173,6 +1181,7 @@ function DotsIcon({ className }: { className?: string }) {
 }
 
 function MoreSheet({
+  hasCorpCard,
   onClose,
   onAlerts,
   onDelivery,
@@ -1182,6 +1191,7 @@ function MoreSheet({
   onZelle,
   onSignOut,
 }: {
+  hasCorpCard: boolean;
   onClose: () => void;
   onAlerts: () => void;
   onDelivery: () => void;
@@ -1195,7 +1205,7 @@ function MoreSheet({
     { label: "Alerts (Account & Service)", icon: BellRingIcon, onClick: onAlerts },
     { label: "Delivery Preferences (eStatements)", icon: FileTextIcon, onClick: onDelivery },
     { label: "Send with Zelle®", icon: TransferIcon, onClick: onZelle },
-    { label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp },
+    ...(hasCorpCard ? [{ label: "Corporate & Virtual Cards", icon: CardIcon, onClick: onCorp }] : []),
     { label: "Messages", icon: ChatIcon, onClick: onMessages },
     { label: "Settings & Security", icon: SettingsGearIcon, onClick: onSettings },
   ];

@@ -1,6 +1,6 @@
 import { CheckServicesCard } from "./CheckServicesCard";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionAnimations";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BUSINESS_CASHFLOW,
   formatCurrency,
@@ -12,6 +12,12 @@ import {
   type PositivePayException,
   type TransactionItem,
 } from "../../data/dashboardData";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../../lib/dbSync";
 import { CheckCircleIcon, ShieldIcon } from "../icons";
 import {
   AlertTriangleIcon,
@@ -29,6 +35,9 @@ import {
 } from "./DashboardShared";
 import type { ActionModalKind, TransferPayload } from "./TransferModal";
 
+const ADMIN_EXCEPTIONS_KEY = "banc-admin:exceptions-v2";
+const ADMIN_APPROVALS_KEY = "banc-admin:approvals-v2";
+
 export function BusinessCheckingView({
   account,
   transactions,
@@ -40,10 +49,49 @@ export function BusinessCheckingView({
   onOpenModal: (m: ActionModalKind) => void;
   onExecuteTransfer: (payload: TransferPayload) => void;
 }) {
-  const [exceptions, setExceptions] = useState<PositivePayException[]>(INITIAL_POSITIVE_PAY);
-  const [approvals, setApprovals] = useState<PendingBusinessApproval[]>(INITIAL_BUSINESS_APPROVALS);
+  const [exceptions, setExceptions] = useState<PositivePayException[]>(() =>
+    getCachedStateValue<PositivePayException[]>(ADMIN_EXCEPTIONS_KEY, INITIAL_POSITIVE_PAY),
+  );
+  const [approvals, setApprovals] = useState<PendingBusinessApproval[]>(() =>
+    getCachedStateValue<PendingBusinessApproval[]>(ADMIN_APPROVALS_KEY, INITIAL_BUSINESS_APPROVALS),
+  );
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [wireReleaseModal, setWireReleaseModal] = useState<{ item: PendingBusinessApproval; stage: "processing" | "done" } | null>(null);
+
+  useEffect(() => {
+    const refresh = () => {
+      setExceptions(
+        getCachedStateValue<PositivePayException[]>(ADMIN_EXCEPTIONS_KEY, INITIAL_POSITIVE_PAY),
+      );
+      setApprovals(
+        getCachedStateValue<PendingBusinessApproval[]>(ADMIN_APPROVALS_KEY, INITIAL_BUSINESS_APPROVALS),
+      );
+    };
+    window.addEventListener("boc-db-hydrated", refresh);
+    window.addEventListener("boc-treasury-updated", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refresh);
+      window.removeEventListener("boc-treasury-updated", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  const persistExceptions = (next: PositivePayException[]) => {
+    setExceptions(next);
+    if (setCachedStateValue(ADMIN_EXCEPTIONS_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(ADMIN_EXCEPTIONS_KEY, next);
+    }
+    window.dispatchEvent(new Event("boc-treasury-updated"));
+  };
+
+  const persistApprovals = (next: PendingBusinessApproval[]) => {
+    setApprovals(next);
+    if (setCachedStateValue(ADMIN_APPROVALS_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(ADMIN_APPROVALS_KEY, next);
+    }
+    window.dispatchEvent(new Event("boc-treasury-updated"));
+  };
 
   const pendingExceptionsCount = exceptions.filter((e) => e.decision === "pending").length;
   const pendingApprovalsCount = approvals.filter((a) => a.status === "pending").length;
@@ -59,19 +107,25 @@ export function BusinessCheckingView({
   const pendingWireCount = approvals.filter((a) => a.status === "pending" && a.type === "Wire").length;
 
   const decideException = (id: string, decision: "approved" | "returned") => {
-    setExceptions((prev) => prev.map((ex) => (ex.id === id ? { ...ex, decision } : ex)));
+    persistExceptions(exceptions.map((ex) => (ex.id === id ? { ...ex, decision } : ex)));
     setConfirmingKey(null);
   };
 
   const handleApproval = (item: PendingBusinessApproval, action: "approved" | "rejected") => {
     setConfirmingKey(null);
     if (action === "rejected") {
-      setApprovals((prev) => prev.map((a) => (a.id === item.id ? { ...a, status: "rejected" } : a)));
+      persistApprovals(approvals.map((a) => (a.id === item.id ? { ...a, status: "rejected" } : a)));
       return;
     }
     setWireReleaseModal({ item, stage: "processing" });
     window.setTimeout(() => {
-      setApprovals((prev) => prev.map((a) => (a.id === item.id ? { ...a, status: "approved" } : a)));
+      const latestApprovals = getCachedStateValue<PendingBusinessApproval[]>(
+        ADMIN_APPROVALS_KEY,
+        approvals,
+      );
+      persistApprovals(
+        latestApprovals.map((a) => (a.id === item.id ? { ...a, status: "approved" } : a)),
+      );
       onExecuteTransfer({
         fromId: account.id,
         toId: "external",
@@ -178,6 +232,11 @@ export function BusinessCheckingView({
               </div>
 
               <div className="mt-4 space-y-3">
+                {exceptions.length === 0 && (
+                  <p className="rounded-sm bg-[#f8fafb] px-3.5 py-5 text-center text-xs font-semibold text-[#5b6770]">
+                    No Positive Pay check exceptions awaiting review.
+                  </p>
+                )}
                 {exceptions.map((ex) => (
                   <div
                     key={ex.id}
@@ -287,6 +346,11 @@ export function BusinessCheckingView({
               </div>
 
               <div className="mt-4 space-y-3">
+                {approvals.length === 0 && (
+                  <p className="rounded-sm bg-[#f8fafb] px-3.5 py-5 text-center text-xs font-semibold text-[#5b6770]">
+                    No pending dual-control approvals in queue.
+                  </p>
+                )}
                 {approvals.map((ap) => (
                   <div
                     key={ap.id}

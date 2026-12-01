@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   formatCurrency,
+  INITIAL_BUSINESS_APPROVALS,
+  INITIAL_POSITIVE_PAY,
   type AccountRecord,
+  type PendingBusinessApproval,
+  type PositivePayException,
   type TransactionItem,
 } from "../../data/dashboardData";
 import {
@@ -10,6 +14,7 @@ import {
   resolveSessionLocationLabel,
   type ActiveCustomerIdentity,
 } from "../../lib/activeCustomer";
+import { getCachedStateValue } from "../../lib/dbSync";
 import {
   EXTERNAL_ACCOUNTS_KEY,
   getLinkedExternalAccounts,
@@ -26,6 +31,7 @@ import {
   ZapBoltIcon,
 } from "./DashboardIcons";
 import { ChatIcon } from "../icons";
+import { loadSecureMessages, SECURE_MESSAGES_KEY, type SecureMessage } from "./MessagesDrawer";
 import type { ActionModalKind } from "./TransferModal";
 
 function accountRealSvg(id: AccountRecord["id"]): string {
@@ -94,16 +100,42 @@ export function OverviewView({
   const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
     getLinkedExternalAccounts(),
   );
+  const [secureMessages, setSecureMessages] = useState<SecureMessage[]>(() => loadSecureMessages());
+  const [pendingExceptionsCount, setPendingExceptionsCount] = useState<number>(() =>
+    getCachedStateValue<PositivePayException[]>("banc-admin:exceptions-v2", INITIAL_POSITIVE_PAY).filter(
+      (e) => e.decision === "pending",
+    ).length,
+  );
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(() =>
+    getCachedStateValue<PendingBusinessApproval[]>("banc-admin:approvals-v2", INITIAL_BUSINESS_APPROVALS).filter(
+      (a) => a.status === "pending",
+    ).length,
+  );
 
   useEffect(() => {
     const refreshAll = () => {
       setLinkedExternalAccounts(getLinkedExternalAccounts());
       setActiveCustomer(resolveActiveCustomer());
+      setSecureMessages(loadSecureMessages());
+      setPendingExceptionsCount(
+        getCachedStateValue<PositivePayException[]>("banc-admin:exceptions-v2", INITIAL_POSITIVE_PAY).filter(
+          (e) => e.decision === "pending",
+        ).length,
+      );
+      setPendingApprovalsCount(
+        getCachedStateValue<PendingBusinessApproval[]>(
+          "banc-admin:approvals-v2",
+          INITIAL_BUSINESS_APPROVALS,
+        ).filter((a) => a.status === "pending").length,
+      );
     };
     const onStorage = (event: StorageEvent) => {
       if (
         !event.key ||
         event.key === EXTERNAL_ACCOUNTS_KEY ||
+        event.key === SECURE_MESSAGES_KEY ||
+        event.key === "banc-admin:exceptions-v2" ||
+        event.key === "banc-admin:approvals-v2" ||
         event.key === "boc-active-customer" ||
         event.key === "banc-admin:customers-v2"
       ) {
@@ -113,11 +145,15 @@ export function OverviewView({
     window.addEventListener("boc-external-accounts-updated", refreshAll);
     window.addEventListener("boc-db-hydrated", refreshAll);
     window.addEventListener("boc-profile-updated", refreshAll);
+    window.addEventListener("boc-messages-updated", refreshAll);
+    window.addEventListener("boc-treasury-updated", refreshAll);
     window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener("boc-external-accounts-updated", refreshAll);
       window.removeEventListener("boc-db-hydrated", refreshAll);
       window.removeEventListener("boc-profile-updated", refreshAll);
+      window.removeEventListener("boc-messages-updated", refreshAll);
+      window.removeEventListener("boc-treasury-updated", refreshAll);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -163,13 +199,22 @@ export function OverviewView({
   }, [transactions, accounts]);
   const spendTotal = spending.reduce((s, [, v]) => s + v, 0) || 1;
   const spendColors = ["#007db6", "#30bced", "#516f82", "#e0a400", "#7f95a5"];
-  const recentTransactions = useMemo(
-    () =>
-      transactions
-        .filter((t) => accounts.length === 0 || accounts.some((a) => a.id === t.accountId))
-        .slice(0, 8),
-    [transactions, accounts],
-  );
+  const recentTransactions = useMemo(() => {
+    const parseTime = (dateStr: string): number => {
+      const iso = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr;
+      const ts = Date.parse(iso);
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+    return [...transactions]
+      .filter((t) => accounts.length === 0 || accounts.some((a) => a.id === t.accountId))
+      .sort((a, b) => {
+        if (a.status === "Pending" && b.status !== "Pending") return -1;
+        if (a.status !== "Pending" && b.status === "Pending") return 1;
+        const diff = parseTime(b.date) - parseTime(a.date);
+        return diff !== 0 ? diff : b.date.localeCompare(a.date);
+      })
+      .slice(0, 8);
+  }, [transactions, accounts]);
 
   const groups: {
     title: string;
@@ -199,13 +244,17 @@ export function OverviewView({
       accounts: accounts.filter((a) => a.group === "personal" && a.kind === "loan"),
     },
     {
-      title: `Business · ${accounts.find((a) => a.group === "business")?.entityName ?? "Business Banking"}`,
+      title: `Business · ${accounts.find((a) => a.group === "business")?.entityName ?? activeCustomer.name}`,
       pictogram: "/real/Business-Banking-Header-Pictogram.svg",
       total: businessDeposits,
       totalLabel: "Total available",
-      badge: accounts.some((a) => a.group === "business" && a.kind === "deposit")
-        ? "4 items need review"
-        : undefined,
+      badge:
+        accounts.some((a) => a.group === "business" && a.kind === "deposit") &&
+        pendingExceptionsCount + pendingApprovalsCount > 0
+          ? `${pendingExceptionsCount + pendingApprovalsCount} item${
+              pendingExceptionsCount + pendingApprovalsCount === 1 ? "" : "s"
+            } need review`
+          : undefined,
       accounts: accounts.filter((a) => a.group === "business"),
     },
   ].filter((g) => g.accounts.length > 0);
@@ -313,7 +362,7 @@ export function OverviewView({
       </div>
 
       {/* Treasury alert */}
-      {businessCheckingTarget && (
+      {businessCheckingTarget && pendingExceptionsCount + pendingApprovalsCount > 0 && (
         <button
           type="button"
           onClick={() => onSelectAccount(businessCheckingTarget.id)}
@@ -322,7 +371,9 @@ export function OverviewView({
           <span className="flex items-center gap-3 text-[13px] text-[#12242f]">
             <AlertTriangleIcon className="h-5 w-5 shrink-0 text-[#d98e00]" />
             <span>
-              <strong className="font-bold">{businessCheckingTarget.shortName}:</strong> 2 Positive Pay exceptions and 2 wire approvals need your review before the 2:00 PM PT cutoff.
+              <strong className="font-bold">{businessCheckingTarget.shortName}:</strong>{" "}
+              {pendingExceptionsCount} Positive Pay exception{pendingExceptionsCount === 1 ? "" : "s"} and{" "}
+              {pendingApprovalsCount} payment approval{pendingApprovalsCount === 1 ? "" : "s"} need your review before the 2:00 PM PT cutoff.
             </span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6]">
@@ -589,20 +640,32 @@ export function OverviewView({
           <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-[15px] font-bold text-[#12242f]">Secure Messages</h2>
-              <span className="rounded-full bg-[#007db6] px-2 py-0.5 text-[10px] font-bold text-white">1 new</span>
-            </div>
-            <div className="mt-3 flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b3450] font-display text-[12px] font-bold text-white">
-                ST
+              <span className="rounded-full bg-[#007db6] px-2 py-0.5 text-[10px] font-bold text-white">
+                {secureMessages.length} {secureMessages.length === 1 ? "msg" : "msgs"}
               </span>
-              <div className="min-w-0">
-                <p className="text-[12.5px] font-bold text-[#12242f]">Support Team</p>
-                <p className="text-[10.5px] text-[#7a8894]">Secure servicing updates · Feb 25</p>
-                <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-relaxed text-[#51606c]">
-                  Sweep is active and your treasury requests are processing. Two Positive Pay items are ready for review in Business Checking.
-                </p>
-              </div>
             </div>
+            {(() => {
+              const latestMsg = secureMessages[secureMessages.length - 1];
+              return (
+                <div className="mt-3 flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b3450] font-display text-[12px] font-bold text-white">
+                    ST
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-bold text-[#12242f]">
+                      {latestMsg?.author ?? "Banc Support Team"}
+                    </p>
+                    <p className="text-[10.5px] text-[#7a8894]">
+                      {latestMsg?.time ?? "Secure servicing inbox"}
+                    </p>
+                    <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-relaxed text-[#51606c]">
+                      {latestMsg?.body ??
+                        "Encrypted messaging with your Banc of California servicing team."}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
             <button
               type="button"
               onClick={onOpenMessages}
@@ -652,9 +715,44 @@ export function OverviewView({
             <h2 className="font-display text-[15px] font-bold text-[#12242f]">Alerts</h2>
             <ul className="mt-3 divide-y divide-[#f0f3f6]">
               {[
-                { text: "12-Month CD matures Aug 15 — review instructions", target: "cd" as DashboardSection },
-                { text: "BancEdge® rewards: 148,920 pts available", target: "business-card" as DashboardSection },
-                { text: "Mortgage AutoPay drafts Mar 20 ($3,250.00)", target: "mortgage" as DashboardSection },
+                ...(byId("cd")
+                  ? [
+                      {
+                        text: `12-Month CD (${byId("cd")!.mask}) — review maturity instructions`,
+                        target: "cd" as DashboardSection,
+                      },
+                    ]
+                  : []),
+                ...(byId("business-card")
+                  ? [
+                      {
+                        text: "BancEdge® rewards: 148,920 pts available",
+                        target: "business-card" as DashboardSection,
+                      },
+                    ]
+                  : []),
+                ...(byId("mortgage")
+                  ? [
+                      {
+                        text: "Mortgage AutoPay drafts Mar 20 ($3,250.00)",
+                        target: "mortgage" as DashboardSection,
+                      },
+                    ]
+                  : []),
+                {
+                  text: "Security & multi-device transfer PIN active",
+                  target: "settings" as DashboardSection,
+                },
+                ...(linkedExternalAccounts.some((e) => e.status === "Active")
+                  ? [
+                      {
+                        text: `${linkedExternalAccounts.filter((e) => e.status === "Active").length} verified external account${
+                          linkedExternalAccounts.filter((e) => e.status === "Active").length === 1 ? "" : "s"
+                        } ready for transfers`,
+                        target: "settings" as DashboardSection,
+                      },
+                    ]
+                  : []),
               ].map((a) => (
                 <li key={a.text}>
                   <button

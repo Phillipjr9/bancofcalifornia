@@ -1,9 +1,16 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   formatCurrency,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
+import { formatLedgerDateLabel, localIsoDate } from "../../lib/activeCustomer";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../../lib/dbSync";
 import type { AccountId } from "../../lib/router";
 import { CheckCircleIcon, SearchIcon } from "../icons";
 import { FileTextIcon, SendIcon } from "./DashboardIcons";
@@ -18,7 +25,25 @@ type Payee = {
   category: string;
 };
 
-const INITIAL_PAYEES: Payee[] = [];
+const BILLPAY_PAYEES_KEY = "boc-billpay-payees-v1";
+const BILLPAY_SCHEDULED_KEY = "boc-billpay-scheduled-v1";
+
+const INITIAL_PAYEES: Payee[] = [
+  {
+    id: "pay-sce",
+    name: "Southern California Edison",
+    acct: "*3391",
+    delivery: "2 days to deliver",
+    category: "Utilities",
+  },
+  {
+    id: "pay-cox",
+    name: "Cox Business Fiber",
+    acct: "*9012",
+    delivery: "2 days to deliver",
+    category: "Telecom",
+  },
+];
 
 type Scheduled = {
   id: string;
@@ -41,13 +66,52 @@ export function BillPayView({
   onExecuteTransfer: (p: TransferPayload) => void;
 }) {
   const depositAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const [payees, setPayees] = useState<Payee[]>(INITIAL_PAYEES);
-  const [scheduled, setScheduled] = useState<Scheduled[]>(INITIAL_SCHEDULED);
-  const [payeeId, setPayeeId] = useState("");
+  const [payees, setPayees] = useState<Payee[]>(() => {
+    const cached = getCachedStateValue<Payee[]>(BILLPAY_PAYEES_KEY, INITIAL_PAYEES);
+    return Array.isArray(cached) && cached.length > 0 ? cached : INITIAL_PAYEES;
+  });
+  const [scheduled, setScheduled] = useState<Scheduled[]>(() => {
+    const cached = getCachedStateValue<Scheduled[]>(BILLPAY_SCHEDULED_KEY, INITIAL_SCHEDULED);
+    return Array.isArray(cached) ? cached : INITIAL_SCHEDULED;
+  });
+  const [payeeId, setPayeeId] = useState(() => payees[0]?.id ?? "");
   const [fromId, setFromId] = useState<AccountId>(depositAccounts[0]?.id ?? "checking");
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
-  const [deliverBy, setDeliverBy] = useState(new Date().toISOString().slice(0, 10));
+  const [deliverBy, setDeliverBy] = useState(() => localIsoDate());
+
+  useEffect(() => {
+    const refreshFromStore = () => {
+      const nextPayees = getCachedStateValue<Payee[]>(BILLPAY_PAYEES_KEY, INITIAL_PAYEES);
+      if (Array.isArray(nextPayees) && nextPayees.length > 0) {
+        setPayees(nextPayees);
+      }
+      const nextScheduled = getCachedStateValue<Scheduled[]>(BILLPAY_SCHEDULED_KEY, INITIAL_SCHEDULED);
+      if (Array.isArray(nextScheduled)) {
+        setScheduled(nextScheduled);
+      }
+    };
+    window.addEventListener("boc-db-hydrated", refreshFromStore);
+    window.addEventListener("storage", refreshFromStore);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refreshFromStore);
+      window.removeEventListener("storage", refreshFromStore);
+    };
+  }, []);
+
+  const persistPayees = (next: Payee[]) => {
+    setPayees(next);
+    if (setCachedStateValue(BILLPAY_PAYEES_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(BILLPAY_PAYEES_KEY, next);
+    }
+  };
+
+  const persistScheduled = (next: Scheduled[]) => {
+    setScheduled(next);
+    if (setCachedStateValue(BILLPAY_SCHEDULED_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(BILLPAY_SCHEDULED_KEY, next);
+    }
+  };
   const [frequency, setFrequency] = useState("One Time");
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -107,20 +171,16 @@ export function BillPayView({
 
   const executeSchedule = () => {
     if (!valid || !payee) return;
-    setScheduled((prev) => [
+    persistScheduled([
       {
         id: `sch-${Date.now()}`,
         payeeName: payee.name,
         fromId,
         amount: parsed,
-        date: new Date(`${deliverBy}T12:00:00`).toLocaleDateString("en-US", {
-          month: "short",
-          day: "2-digit",
-          year: "numeric",
-        }),
+        date: formatLedgerDateLabel(deliverBy),
         frequency,
       },
-      ...prev,
+      ...scheduled,
     ]);
     setNotice(
       `${formatCurrency(parsed)} to ${payee.name} scheduled (${frequency.toLowerCase()}). It will appear here until processed.`,
@@ -148,7 +208,7 @@ export function BillPayView({
       delivery: "3 days to deliver",
       category: "Custom",
     };
-    setPayees((prev) => [created, ...prev]);
+    persistPayees([created, ...payees]);
     setPayeeId(created.id);
     setNewPayeeName("");
     setNewPayeeAcct("");
@@ -418,7 +478,7 @@ export function BillPayView({
                       <button
                         type="button"
                         onClick={() => {
-                          setScheduled((prev) => prev.filter((x) => x.id !== s.id));
+                          persistScheduled(scheduled.filter((x) => x.id !== s.id));
                           setNotice(`Scheduled payment to ${s.payeeName} canceled.`);
                         }}
                         className="text-[10.5px] font-bold uppercase tracking-wider text-[#b3261e] hover:underline"

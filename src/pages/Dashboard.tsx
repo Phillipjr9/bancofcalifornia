@@ -1015,7 +1015,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
                     </span>
                   </div>
                   <p className="mt-1.5 truncate font-display text-[17px] font-bold tracking-tight">
-                    {activeAcc?.entityName ?? "Golden Coast Provisions LLC"}
+                    {activeAcc?.entityName || activeCustomer.name || "Business Banking"}
                   </p>
                 </div>
 

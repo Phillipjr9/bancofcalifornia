@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { formatCurrency, type AccountRecord } from "../../../data/dashboardData";
 import { resolveActiveCustomer } from "../../../lib/activeCustomer";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../../../lib/dbSync";
 import type { TransferPayload } from "../TransferModal";
 import type { AccountId } from "../../../lib/router";
 import {
@@ -383,9 +389,14 @@ export function PaymentScreen({
   onClose: () => void;
 }) {
   const payFromAccounts = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
+  const customPayees = getCachedStateValue<{ name: string; acct: string; delivery: string }[]>(
+    "boc-billpay-payees-v1",
+    [],
+  );
+  const mergedPayees = customPayees.length > 0 ? customPayees : PAYEES_LIST;
   const [payeeIdx, setPayeeIdx] = useState(0);
-  const [fromId, setFromId] = useState<AccountId>("checking");
-  const [sendOn, setSendOn] = useState("01/22/2026");
+  const [fromId, setFromId] = useState<AccountId>(payFromAccounts[0]?.id ?? "checking");
+  const [sendOn, setSendOn] = useState(() => new Date().toLocaleDateString("en-US"));
   const [amount, setAmount] = useState("100.00");
   const [description, setDescription] = useState("Monthly invoice #402");
   const [frequency, setFrequency] = useState("One Time");
@@ -393,10 +404,10 @@ export function PaymentScreen({
   const [processing, setProcessing] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
-  const payee = PAYEES_LIST[payeeIdx] ?? PAYEES_LIST[0];
+  const payee = mergedPayees[payeeIdx] ?? mergedPayees[0] ?? PAYEES_LIST[0];
   const parsed = Number.parseFloat(amount);
   const from = accounts.find((a) => a.id === fromId) ?? payFromAccounts[0];
-  const ready = !Number.isNaN(parsed) && parsed > 0 && parsed <= from.available;
+  const ready = Boolean(from) && !Number.isNaN(parsed) && parsed > 0 && parsed <= (from?.available ?? 0);
 
   const submit = () => {
     if (!ready) return;
@@ -1313,42 +1324,46 @@ export function AlertsScreen({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<"account" | "service">("account");
-  const [accountId, setAccountId] = useState<AccountId>("checking");
+  const [accountId, setAccountId] = useState<AccountId>(accounts[0]?.id ?? "checking");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [groups, setGroups] = useState<AlertGroup[]>([
-    {
-      id: "transfer",
-      title: "Account Transfer Alerts",
-      total: 7,
-      enabled: 1,
-      on: true,
-      threshold: "$500.00",
-      channel: "Push & Email",
-    },
-    {
-      id: "balance",
-      title: "Balance Alerts",
-      total: 3,
-      enabled: 1,
-      on: true,
-      threshold: "$250.00",
-      channel: "SMS & Push",
-    },
-    {
-      id: "stop",
-      title: "Stop Pay Alerts",
-      total: 4,
-      enabled: 0,
-      on: false,
-      threshold: "All Stop Pays",
-      channel: "Email",
-    },
-  ]);
+  const [groups, setGroups] = useState<AlertGroup[]>(() =>
+    getCachedStateValue<AlertGroup[]>("boc-mobile-alerts-v1", [
+      {
+        id: "transfer",
+        title: "Account Transfer Alerts",
+        total: 7,
+        enabled: 1,
+        on: true,
+        threshold: "$500.00",
+        channel: "Push & Email",
+      },
+      {
+        id: "balance",
+        title: "Balance Alerts",
+        total: 3,
+        enabled: 1,
+        on: true,
+        threshold: "$250.00",
+        channel: "SMS & Push",
+      },
+      {
+        id: "stop",
+        title: "Stop Pay Alerts",
+        total: 4,
+        enabled: 0,
+        on: false,
+        threshold: "All Stop Pays",
+        channel: "Email",
+      },
+    ]),
+  );
 
   const toggle = (id: string) => {
-    setGroups((prev) =>
-      prev.map((g) => (g.id === id ? { ...g, on: !g.on, enabled: g.on ? 0 : 1 } : g)),
-    );
+    const next = groups.map((g) => (g.id === id ? { ...g, on: !g.on, enabled: g.on ? 0 : 1 } : g));
+    setGroups(next);
+    if (setCachedStateValue("boc-mobile-alerts-v1", next) || hasHydrationAttempted()) {
+      syncKeyToDatabase("boc-mobile-alerts-v1", next);
+    }
   };
 
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
@@ -1535,19 +1550,33 @@ const DELIVERY_ROWS = [
 ];
 
 export function DeliveryScreen({
-  accounts: _accounts,
+  accounts,
   onClose,
 }: {
   accounts: AccountRecord[];
   onClose: () => void;
 }) {
-  const [email, setEmail] = useState(() => getActiveCustomerProfile().email);
+  const deliveryRows =
+    accounts.length > 0
+      ? accounts.map((a) => ({
+          id: a.id,
+          label: `${mobileAccountOptionLabel(a)} - *${a.mask.slice(-4)}`,
+        }))
+      : DELIVERY_ROWS;
+  const savedDelivery = getCachedStateValue<{
+    email?: string;
+    enableAll?: boolean;
+    methods?: Record<string, "online" | "paper">;
+  }>("boc-delivery-prefs-v1", {});
+
+  const [email, setEmail] = useState(() => savedDelivery.email || getActiveCustomerProfile().email);
   const [editingEmail, setEditingEmail] = useState(false);
   const [docType, setDocType] = useState<"statements" | "tax">("statements");
-  const [enableAll, setEnableAll] = useState(true);
-  const [methods, setMethods] = useState<Record<string, "online" | "paper">>(() =>
-    Object.fromEntries(DELIVERY_ROWS.map((r) => [r.id, "online" as const])),
-  );
+  const [enableAll, setEnableAll] = useState(savedDelivery.enableAll !== false);
+  const [methods, setMethods] = useState<Record<string, "online" | "paper">>(() => ({
+    ...Object.fromEntries(deliveryRows.map((r) => [r.id, "online" as const])),
+    ...(savedDelivery.methods ?? {}),
+  }));
   const [showEsignModal, setShowEsignModal] = useState(false);
   const [consent, setConsent] = useState(true);
   const [saved, setSaved] = useState(false);
@@ -1556,12 +1585,16 @@ export function DeliveryScreen({
     const next = !enableAll;
     setEnableAll(next);
     if (next) {
-      setMethods(Object.fromEntries(DELIVERY_ROWS.map((r) => [r.id, "online" as const])));
+      setMethods(Object.fromEntries(deliveryRows.map((r) => [r.id, "online" as const])));
     }
   };
 
   const submit = () => {
     if (!consent) return;
+    const payload = { email, enableAll, methods };
+    if (setCachedStateValue("boc-delivery-prefs-v1", payload) || hasHydrationAttempted()) {
+      syncKeyToDatabase("boc-delivery-prefs-v1", payload);
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -1683,7 +1716,7 @@ export function DeliveryScreen({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#eef1f4] bg-white">
-            {DELIVERY_ROWS.map((row) => (
+            {deliveryRows.map((row) => (
               <tr key={row.id}>
                 <td className="px-3.5 py-3.5 font-medium uppercase leading-snug text-[#3c4c58]">
                   {row.label}
@@ -1693,17 +1726,17 @@ export function DeliveryScreen({
                     <button
                       type="button"
                       role="radio"
-                      aria-checked={methods[row.id] === m}
+                      aria-checked={(methods[row.id] ?? "online") === m}
                       aria-label={`${row.label} ${m}`}
                       onClick={() => {
                         setMethods((prev) => ({ ...prev, [row.id]: m }));
                         if (m === "paper") setEnableAll(false);
                       }}
                       className={`inline-flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
-                        methods[row.id] === m ? "border-[#0065b3]" : "border-[#8a97a1]"
+                        (methods[row.id] ?? "online") === m ? "border-[#0065b3]" : "border-[#8a97a1]"
                       }`}
                     >
-                      {methods[row.id] === m && (
+                      {(methods[row.id] ?? "online") === m && (
                         <span className="h-2.5 w-2.5 rounded-full bg-[#0065b3]" />
                       )}
                     </button>

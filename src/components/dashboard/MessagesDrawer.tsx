@@ -1,22 +1,56 @@
 import { useEffect, useRef, useState } from "react";
+import { resolveActiveCustomer } from "../../lib/activeCustomer";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../../lib/dbSync";
 import { CheckCircleIcon, CloseIcon } from "../icons";
 import { SendIcon } from "./DashboardIcons";
 
-type Message = {
+export type SecureMessage = {
   id: string;
   from: "team" | "you";
   author: string;
   time: string;
   body: string;
+  customerId?: string;
+  customerName?: string;
 };
 
-const SEEDED: Message[] = [];
+export const SECURE_MESSAGES_KEY = "boc-secure-messages-v1";
+
+const DEFAULT_WELCOME_MESSAGE: SecureMessage = {
+  id: "m-welcome",
+  from: "team",
+  author: "Banc Support Team",
+  time: "Verified Inbox",
+  body: "Welcome to Banc of California Secure Messaging. All account balances, external transfers, and ledger history are synced across your devices.",
+};
+
+export function loadSecureMessages(): SecureMessage[] {
+  const cached = getCachedStateValue<SecureMessage[]>(SECURE_MESSAGES_KEY, []);
+  return Array.isArray(cached) && cached.length > 0 ? cached : [DEFAULT_WELCOME_MESSAGE];
+}
 
 export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [messages, setMessages] = useState<Message[]>(SEEDED);
+  const [messages, setMessages] = useState<SecureMessage[]>(() => loadSecureMessages());
   const [draft, setDraft] = useState("");
   const [sentFlash, setSentFlash] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const refresh = () => setMessages(loadSecureMessages());
+    window.addEventListener("boc-db-hydrated", refresh);
+    window.addEventListener("boc-messages-updated", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refresh);
+      window.removeEventListener("boc-messages-updated", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
 
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -33,35 +67,51 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
 
   if (!open) return null;
 
+  const persistMessages = (next: SecureMessage[]) => {
+    setMessages(next);
+    if (setCachedStateValue(SECURE_MESSAGES_KEY, next) || hasHydrationAttempted()) {
+      syncKeyToDatabase(SECURE_MESSAGES_KEY, next);
+    }
+    window.dispatchEvent(new Event("boc-messages-updated"));
+  };
+
   const send = () => {
     const text = draft.trim();
     if (!text) return;
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `m-${Date.now()}`,
-        from: "you",
-        author: "You",
-        time: "Just now",
-        body: text,
-      },
-    ]);
+    const active = resolveActiveCustomer();
+    const stamp = new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const userMsg: SecureMessage = {
+      id: `m-${Date.now()}`,
+      from: "you",
+      author: active.name || "You",
+      time: `Today · ${stamp}`,
+      body: text,
+      customerId: active.id,
+      customerName: active.name,
+    };
+    const nextAfterUser = [...messages, userMsg];
+    persistMessages(nextAfterUser);
     setDraft("");
     setSentFlash(true);
     setTimeout(() => setSentFlash(false), 2400);
-    // Simulated support acknowledgement keeps the thread active.
+
     setTimeout(() => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `m-auto-${Date.now()}`,
-          from: "team",
-          author: "Banc Support Team",
-          time: "Just now",
-          body: "Thank you — your message has been received by the commercial banking team.",
-        },
-      ]);
-    }, 1400);
+      const latest = loadSecureMessages();
+      const autoReply: SecureMessage = {
+        id: `m-auto-${Date.now()}`,
+        from: "team",
+        author: "Banc Support Team",
+        time: `Today · ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
+        body: "Thank you — your encrypted message has been logged with Client Services and synced to your servicing record.",
+        customerId: active.id,
+        customerName: active.name,
+      };
+      const withReply = [...latest, autoReply];
+      persistMessages(withReply);
+    }, 1200);
   };
 
   return (
@@ -110,7 +160,7 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
           ))}
           {sentFlash && (
             <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#1e7b45]">
-              <CheckCircleIcon className="h-3.5 w-3.5" /> Message added to conversation
+              <CheckCircleIcon className="h-3.5 w-3.5" /> Message synced to secure inbox
             </p>
           )}
           <div ref={endRef} />

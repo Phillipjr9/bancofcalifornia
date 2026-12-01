@@ -43,6 +43,7 @@ import {
   type AdminStaff,
   type AuditEntry,
 } from "../data/adminData";
+import { localIsoDate } from "../lib/activeCustomer";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
 import {
   clearDatabaseState,
@@ -52,6 +53,11 @@ import {
   setCachedStateValue,
   syncKeyToDatabase,
 } from "../lib/dbSync";
+import {
+  loadSecureMessages,
+  SECURE_MESSAGES_KEY,
+  type SecureMessage,
+} from "../components/dashboard/MessagesDrawer";
 import {
   addLinkedExternalAccount,
   EXTERNAL_ACCOUNTS_KEY,
@@ -220,15 +226,17 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     nickname: "",
   });
   const [showCreateAccount, setShowCreateAccount] = useState(false);
-  const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: new Date().toISOString().slice(0, 10), owner: "" });
+  const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: localIsoDate(), owner: "" });
   const [adjustingAccount, setAdjustingAccount] = useState<AccountRecord | null>(null);
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustDirection, setAdjustDirection] = useState<"credit" | "debit">("credit");
   const [adjustMemo, setAdjustMemo] = useState("");
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
+  const [adminMessages, setAdminMessages] = useState<SecureMessage[]>(() => loadSecureMessages());
+  const [adminReplyDraft, setAdminReplyDraft] = useState("");
 
   const [historyStart, setHistoryStart] = useState("2021-11-30");
-  const [historyEnd, setHistoryEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [historyEnd, setHistoryEnd] = useState(() => localIsoDate());
   const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("daily");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
   const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
@@ -246,7 +254,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     phone: "",
     city: "",
     segment: "Personal" as AdminCustomer["segment"],
-    openedDate: new Date().toISOString().slice(0, 10),
+    openedDate: localIsoDate(),
     historyCadence: "none" as "none" | "daily" | "weekly" | "monthly",
   });
   const [selectedNewAccountKeys, setSelectedNewAccountKeys] = useState<string[]>(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
@@ -632,7 +640,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       phone: "",
       city: "",
       segment: "Personal",
-      openedDate: new Date().toISOString().slice(0, 10),
+      openedDate: localIsoDate(),
       historyCadence: "none",
     });
     setSelectedNewAccountKeys(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
@@ -692,7 +700,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setAdminAccounts((prev) => [account, ...prev]);
     pushAudit("Account opened with backdate", `${account.name} (${account.mask}) opened ${newAccount.openedDate} for ${newAccount.owner} with ${formatCurrency(balance)}.`);
     setShowCreateAccount(false);
-    setNewAccount({ name: "", kind: "deposit", balance: "", openedDate: new Date().toISOString().slice(0, 10), owner: "" });
+    setNewAccount({ name: "", kind: "deposit", balance: "", openedDate: localIsoDate(), owner: "" });
     notify("Backdated account created.");
   };
 
@@ -900,7 +908,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     const tx: TransactionItem = {
       id: `tx-adj-${Date.now()}`,
       accountId: adjustingAccount.id,
-      date: new Date().toISOString().slice(0, 10),
+      date: localIsoDate(),
       merchant: adjustDirection === "credit" ? "Account Credit Adjustment" : "Account Debit Adjustment",
       category: "Adjustment",
       method: "ACH",
@@ -1222,22 +1230,31 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
       setExternalLinks(getLinkedExternalAccounts());
+      setAdminMessages(loadSecureMessages());
       setAudit(readDemoState("audit-v2", SEED_AUDIT));
     };
     const onExternalUpdated = () => {
       setExternalLinks(getLinkedExternalAccounts());
     };
+    const onMessagesUpdated = () => {
+      setAdminMessages(loadSecureMessages());
+    };
     const onStorage = (event: StorageEvent) => {
       if (event.key === EXTERNAL_ACCOUNTS_KEY) {
         setExternalLinks(getLinkedExternalAccounts());
       }
+      if (event.key === SECURE_MESSAGES_KEY) {
+        setAdminMessages(loadSecureMessages());
+      }
     };
     window.addEventListener("boc-db-hydrated", onHydrated);
     window.addEventListener("boc-external-accounts-updated", onExternalUpdated);
+    window.addEventListener("boc-messages-updated", onMessagesUpdated);
     window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener("boc-db-hydrated", onHydrated);
       window.removeEventListener("boc-external-accounts-updated", onExternalUpdated);
+      window.removeEventListener("boc-messages-updated", onMessagesUpdated);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -1965,6 +1982,85 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     </div>
                   </div>
                 )}
+
+                {/* Customer Secure Servicing Inbox */}
+                <div className="mt-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#007db6]">
+                        Client Servicing Inbox
+                      </p>
+                      <h3 className="mt-0.5 font-display text-[15px] font-bold text-[#12242f]">
+                        Secure Customer Messages ({adminMessages.length})
+                      </h3>
+                    </div>
+                    <span className="rounded-full bg-[#e9f7ef] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e7b45]">
+                      Synced live across devices
+                    </span>
+                  </div>
+                  <div className="mt-4 max-h-64 space-y-2.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-4">
+                    {adminMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`rounded-lg border px-3.5 py-2.5 text-[12.5px] ${
+                          msg.from === "you"
+                            ? "border-[#cbe4f5] bg-[#eef7fc]"
+                            : "border-[#e2e7ec] bg-white"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#51606c]">
+                          <span>
+                            {msg.from === "you" ? `${msg.author} (Customer)` : msg.author}
+                          </span>
+                          <span className="text-[#7a8894]">{msg.time}</span>
+                        </div>
+                        <p className="mt-1 text-[#12242f]">{msg.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <form
+                    className="mt-3 flex flex-wrap gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const text = adminReplyDraft.trim();
+                      if (!text) return;
+                      const reply: SecureMessage = {
+                        id: `m-admin-${Date.now()}`,
+                        from: "team",
+                        author: `${activeAdmin?.name ?? "Banc Support Team"} · Client Services`,
+                        time: `Today · ${new Date().toLocaleTimeString("en-US", {
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}`,
+                        body: text,
+                      };
+                      const nextMsgs = [...loadSecureMessages(), reply];
+                      setAdminMessages(nextMsgs);
+                      if (setCachedStateValue(SECURE_MESSAGES_KEY, nextMsgs) || hasHydrationAttempted()) {
+                        syncKeyToDatabase(SECURE_MESSAGES_KEY, nextMsgs);
+                      }
+                      window.dispatchEvent(new Event("boc-messages-updated"));
+                      setAdminReplyDraft("");
+                      pushAudit("Secure message sent", `Replied to customer servicing thread: "${text.slice(0, 60)}"`);
+                      notify("Secure servicing reply delivered to customer inbox.");
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={adminReplyDraft}
+                      onChange={(e) => setAdminReplyDraft(e.target.value)}
+                      placeholder="Send a secure servicing reply to the customer's dashboard inbox…"
+                      className="min-w-[220px] flex-1 rounded-lg border border-[#d5dde3] px-3.5 py-2 text-[12.5px] text-[#12242f] outline-none focus:border-[#007db6]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!adminReplyDraft.trim()}
+                      className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Send Reply
+                    </button>
+                  </form>
+                </div>
               </>
             )}
 
