@@ -115,6 +115,8 @@ export function TransferModal({
   const [doneRef, setDoneRef] = useState<string | null>(null);
   const [stage, setStage] = useState<"form" | "confirm" | "pin" | "pin-setup" | "processing" | "done">("form");
   const [pendingPayload, setPendingPayload] = useState<TransferPayload | null>(null);
+  const [pendingExternalFrom, setPendingExternalFrom] = useState<LinkedExternalAccount | null>(null);
+  const [pendingExternalTo, setPendingExternalTo] = useState<LinkedExternalAccount | null>(null);
 
   useEffect(() => {
     const refreshExternalAccounts = () => {
@@ -189,14 +191,20 @@ export function TransferModal({
       if (source.kind === "internal" && destination.kind === "internal") {
         merchantLabel = `Transfer ${source.account.shortName} → ${destination.account.shortName}`;
         defaultMemo = "Internal Transfer";
+        setPendingExternalFrom(null);
+        setPendingExternalTo(null);
       } else if (source.kind === "internal" && destination.kind === "external") {
         merchantLabel = `External Transfer Out — ${source.account.shortName} → ${destination.account.bank}`;
         defaultMemo = `Linked external transfer to ${destination.account.bank} ••••${destination.account.last4}`;
         setRecipient(`${destination.account.bank} (•••• ${destination.account.last4})`);
+        setPendingExternalFrom(null);
+        setPendingExternalTo(destination.account);
       } else if (source.kind === "external" && destination.kind === "internal") {
         merchantLabel = `External Transfer In — ${source.account.bank} → ${destination.account.shortName}`;
         defaultMemo = `Linked external transfer from ${source.account.bank} ••••${source.account.last4}`;
         setRecipient(`${source.account.bank} (•••• ${source.account.last4})`);
+        setPendingExternalFrom(source.account);
+        setPendingExternalTo(null);
       }
 
       setPendingPayload({
@@ -208,6 +216,8 @@ export function TransferModal({
         method: "Transfer",
       });
     } else if (modal.kind === "zelle") {
+      setPendingExternalFrom(null);
+      setPendingExternalTo(null);
       if (!recipient.trim()) {
         setError("Enter a recipient name, email, or mobile number.");
         return;
@@ -226,6 +236,8 @@ export function TransferModal({
         method: "Zelle®",
       });
     } else if (modal.kind === "deposit") {
+      setPendingExternalFrom(null);
+      setPendingExternalTo(null);
       setPendingPayload({
         fromId: "external",
         toId: modal.accountId,
@@ -235,6 +247,8 @@ export function TransferModal({
         method: "Mobile Deposit",
       });
     } else if (modal.kind === "wire") {
+      setPendingExternalFrom(null);
+      setPendingExternalTo(null);
       if (!recipient.trim()) {
         setError("Enter a beneficiary business or recipient name.");
         return;
@@ -272,6 +286,8 @@ export function TransferModal({
         method: "Wire",
       });
     } else if (modal.kind === "credit-draw") {
+      setPendingExternalFrom(null);
+      setPendingExternalTo(null);
       const creditAcc = accounts.find((a) => a.id === "business-credit");
       const bizChecking = accounts.find((a) => a.id === "business-checking");
       if (modal.mode === "draw") {
@@ -306,6 +322,8 @@ export function TransferModal({
         });
       }
     } else if (modal.kind === "pay-liability") {
+      setPendingExternalFrom(null);
+      setPendingExternalTo(null);
       const src = accounts.find((a) => a.id === modal.fromId);
       const target = accounts.find((a) => a.id === modal.targetId);
       if (src && parsedAmount > src.available) {
@@ -332,7 +350,15 @@ export function TransferModal({
   };
 
   const accountLabel = (id: AccountId | "external"): string => {
-    if (id === "external") return recipient.trim() || "External recipient";
+    if (id === "external") {
+      if (pendingExternalFrom) {
+        return `${pendingExternalFrom.bank} (${pendingExternalFrom.accountType} •••• ${pendingExternalFrom.last4})`;
+      }
+      if (pendingExternalTo) {
+        return `${pendingExternalTo.bank} (${pendingExternalTo.accountType} •••• ${pendingExternalTo.last4})`;
+      }
+      return recipient.trim() || "External recipient";
+    }
     const acc = accounts.find((a) => a.id === id);
     return acc ? `${acc.shortName} (${acc.mask})` : id;
   };
@@ -629,6 +655,48 @@ export function TransferModal({
                   </div>
                 </>
               )}
+              {modal.kind === "transfer" && (pendingExternalFrom || pendingExternalTo) && (
+                <>
+                  {pendingExternalFrom && (
+                    <>
+                      <div className="flex justify-between gap-4 py-3">
+                        <dt className="text-[#7a8894]">External Source Holder</dt>
+                        <dd className="max-w-[60%] text-right font-semibold text-[#011a29]">
+                          {pendingExternalFrom.accountHolder}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-4 py-3">
+                        <dt className="text-[#7a8894]">External Source Routing</dt>
+                        <dd className="font-mono font-semibold text-[#011a29]">
+                          {pendingExternalFrom.routingNumber}
+                        </dd>
+                      </div>
+                    </>
+                  )}
+                  {pendingExternalTo && (
+                    <>
+                      <div className="flex justify-between gap-4 py-3">
+                        <dt className="text-[#7a8894]">External Destination Holder</dt>
+                        <dd className="max-w-[60%] text-right font-semibold text-[#011a29]">
+                          {pendingExternalTo.accountHolder}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-4 py-3">
+                        <dt className="text-[#7a8894]">External Destination Routing</dt>
+                        <dd className="font-mono font-semibold text-[#011a29]">
+                          {pendingExternalTo.routingNumber}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-4 py-3">
+                        <dt className="text-[#7a8894]">External Account Type</dt>
+                        <dd className="font-semibold text-[#011a29]">
+                          {pendingExternalTo.accountType}
+                        </dd>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
               <div className="flex justify-between gap-4 py-3">
                 <dt className="text-[#7a8894]">When</dt>
                 <dd className="text-right font-semibold text-[#011a29]">{processingNote}</dd>
@@ -908,7 +976,7 @@ export function TransferModal({
                     ))}
                     {linkedExternalAccounts.map((account) => (
                       <option key={`from-${account.id}`} value={`ext:${account.id}`}>
-                        {account.bank} (•••• {account.last4})
+                        {account.bank} ({account.accountType} •••• {account.last4})
                       </option>
                     ))}
                   </select>
@@ -929,7 +997,7 @@ export function TransferModal({
                     ))}
                     {linkedExternalAccounts.map((account) => (
                       <option key={`to-${account.id}`} value={`ext:${account.id}`}>
-                        {account.bank} (•••• {account.last4})
+                        {account.bank} ({account.accountType} •••• {account.last4})
                       </option>
                     ))}
                   </select>

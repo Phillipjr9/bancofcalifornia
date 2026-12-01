@@ -94,7 +94,11 @@ export function SecuritySettingsView() {
     getLinkedExternalAccounts(),
   );
   const [externalBankName, setExternalBankName] = useState("");
+  const [externalHolderName, setExternalHolderName] = useState("");
+  const [externalRoutingNumber, setExternalRoutingNumber] = useState("");
   const [externalAccountNumber, setExternalAccountNumber] = useState("");
+  const [externalConfirmAccountNumber, setExternalConfirmAccountNumber] = useState("");
+  const [externalAccountType, setExternalAccountType] = useState<"Checking" | "Savings">("Checking");
   const [externalNickname, setExternalNickname] = useState("");
   const [externalLinkError, setExternalLinkError] = useState("");
   const [externalLinkSaved, setExternalLinkSaved] = useState(false);
@@ -216,7 +220,11 @@ export function SecuritySettingsView() {
 
     const result = addLinkedExternalAccount({
       bank: externalBankName,
+      accountHolder: externalHolderName,
+      routingNumber: externalRoutingNumber,
       accountNumber: externalAccountNumber,
+      confirmAccountNumber: externalConfirmAccountNumber,
+      accountType: externalAccountType,
       nickname: externalNickname,
     });
     if (!result.ok) {
@@ -228,7 +236,11 @@ export function SecuritySettingsView() {
     syncKeyToDatabase(EXTERNAL_ACCOUNTS_KEY, result.accounts);
     window.dispatchEvent(new Event("boc-external-accounts-updated"));
     setExternalBankName("");
+    setExternalHolderName("");
+    setExternalRoutingNumber("");
     setExternalAccountNumber("");
+    setExternalConfirmAccountNumber("");
+    setExternalAccountType("Checking");
     setExternalNickname("");
     setExternalLinkSaved(true);
     setTimeout(() => setExternalLinkSaved(false), 2400);
@@ -532,7 +544,7 @@ export function SecuritySettingsView() {
               <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#007db6]">
                 Link New External Account
               </p>
-              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <input
                   type="text"
                   value={externalBankName}
@@ -542,12 +554,45 @@ export function SecuritySettingsView() {
                 />
                 <input
                   type="text"
+                  value={externalHolderName}
+                  onChange={(e) => setExternalHolderName(e.target.value)}
+                  placeholder="Account holder name"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={externalRoutingNumber}
+                  onChange={(e) => setExternalRoutingNumber(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                  placeholder="ABA routing (9 digits)"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  type="text"
                   inputMode="numeric"
                   value={externalAccountNumber}
                   onChange={(e) => setExternalAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 17))}
                   placeholder="Account number"
                   className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
                 />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={externalConfirmAccountNumber}
+                  onChange={(e) =>
+                    setExternalConfirmAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 17))
+                  }
+                  placeholder="Confirm account number"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 font-mono text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <select
+                  value={externalAccountType}
+                  onChange={(e) => setExternalAccountType(e.target.value as "Checking" | "Savings")}
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] font-semibold text-[#12242f] outline-none focus:border-[#007db6]"
+                >
+                  <option value="Checking">Checking</option>
+                  <option value="Savings">Savings</option>
+                </select>
                 <input
                   type="text"
                   value={externalNickname}
@@ -583,6 +628,11 @@ export function SecuritySettingsView() {
                   <div>
                     <p className="font-bold text-[#011a29]">{ext.bank}</p>
                     <p className="text-[11px] text-[#5b6770]">
+                      {ext.accountHolder}
+                      {` · ${ext.accountType}`}
+                    </p>
+                    <p className="text-[11px] text-[#5b6770]">
+                      ABA {ext.routingNumber} ·
                       •••• {ext.last4}
                       {ext.nickname ? ` · ${ext.nickname}` : ""}
                       {` · ${ext.status}`}
