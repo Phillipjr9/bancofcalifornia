@@ -2,6 +2,11 @@ import { useState } from "react";
 import { formatCurrency, type AccountRecord } from "../../../data/dashboardData";
 import type { TransferPayload } from "../TransferModal";
 import type { AccountId } from "../../../lib/router";
+import {
+  hasTransferPinForActiveCustomer,
+  setInitialTransferPinForActiveCustomer,
+  verifyTransferPinForActiveCustomer,
+} from "../../../lib/transferPin";
 import { ArrowLeftIcon, ArrowRight, CardIcon, CheckCircleIcon, ChevronDown } from "../../icons";
 import { UsersIcon } from "../DashboardIcons";
 import { FdicStrip, MobileBrandLockup } from "./MobileApp";
@@ -638,6 +643,13 @@ export function MobileTransferScreen({
   const [done, setDone] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [pinStep, setPinStep] = useState<"none" | "entry" | "setup">("none");
+  const [transferPin, setTransferPin] = useState("");
+  const [setupPin, setSetupPin] = useState("");
+  const [confirmSetupPin, setConfirmSetupPin] = useState("");
+  const [setupPinField, setSetupPinField] = useState<"new" | "confirm">("new");
+  const [pinLoading, setPinLoading] = useState(false);
+  const [pinError, setPinError] = useState("");
 
   const fromAcc = accounts.find((a) => a.id === fromId) ?? transferable[0];
   const toAcc = accounts.find((a) => a.id === toId) ?? transferable[1];
@@ -688,6 +700,109 @@ export function MobileTransferScreen({
     setDone(true);
   };
 
+  const beginPinAuthorization = () => {
+    setPinError("");
+    setTransferPin("");
+    setSetupPin("");
+    setConfirmSetupPin("");
+    setSetupPinField("new");
+    setPinStep(hasTransferPinForActiveCustomer() ? "entry" : "setup");
+  };
+
+  const appendPinDigit = (digit: string) => {
+    setPinError("");
+    if (pinStep === "entry") {
+      setTransferPin((prev) => (prev.length >= 4 ? prev : `${prev}${digit}`));
+      return;
+    }
+    if (setupPinField === "new") {
+      setSetupPin((prev) => (prev.length >= 4 ? prev : `${prev}${digit}`));
+      return;
+    }
+    setConfirmSetupPin((prev) => (prev.length >= 4 ? prev : `${prev}${digit}`));
+  };
+
+  const deletePinDigit = () => {
+    setPinError("");
+    if (pinStep === "entry") {
+      setTransferPin((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (setupPinField === "new") {
+      setSetupPin((prev) => prev.slice(0, -1));
+      return;
+    }
+    setConfirmSetupPin((prev) => prev.slice(0, -1));
+  };
+
+  const clearPinDigits = () => {
+    setPinError("");
+    if (pinStep === "entry") {
+      setTransferPin("");
+      return;
+    }
+    if (setupPinField === "new") {
+      setSetupPin("");
+      return;
+    }
+    setConfirmSetupPin("");
+  };
+
+  const runAuthorizedTransfer = () => {
+    setPinStep("none");
+    setProcessing(true);
+    window.setTimeout(() => {
+      submit();
+      setProcessing(false);
+    }, 1950);
+  };
+
+  const confirmExistingPin = () => {
+    if (!/^\d{4}$/.test(transferPin.trim())) {
+      setPinError("Enter your 4 digit transfer PIN.");
+      return;
+    }
+    setPinError("");
+    setPinLoading(true);
+    window.setTimeout(() => {
+      if (!verifyTransferPinForActiveCustomer(transferPin)) {
+        setPinLoading(false);
+        setPinError("Transfer PIN is incorrect.");
+        return;
+      }
+      setPinLoading(false);
+      runAuthorizedTransfer();
+    }, 700);
+  };
+
+  const confirmSetupPinAndTransfer = () => {
+    if (!/^\d{4}$/.test(setupPin.trim())) {
+      setPinError("Set a 4 digit transfer PIN.");
+      return;
+    }
+    if (!/^\d{4}$/.test(confirmSetupPin.trim())) {
+      setPinError("Confirm your 4 digit transfer PIN.");
+      return;
+    }
+    if (setupPin !== confirmSetupPin) {
+      setPinError("PIN and confirmation do not match.");
+      return;
+    }
+
+    setPinError("");
+    setPinLoading(true);
+    window.setTimeout(() => {
+      const result = setInitialTransferPinForActiveCustomer(setupPin);
+      if (!result.ok) {
+        setPinLoading(false);
+        setPinError(result.error || "Unable to save transfer PIN.");
+        return;
+      }
+      setPinLoading(false);
+      runAuthorizedTransfer();
+    }, 700);
+  };
+
   return (
     <div className="boc-pop">
       {confirming && (
@@ -704,14 +819,139 @@ export function MobileTransferScreen({
           confirmLabel={`Confirm Transfer · ${formatCurrency(parsed || 0)}`}
           onConfirm={() => {
             setConfirming(false);
-            setProcessing(true);
-            window.setTimeout(() => {
-              submit();
-              setProcessing(false);
-            }, 1950);
+            beginPinAuthorization();
           }}
           onBack={() => setConfirming(false)}
         />
+      )}
+      {pinStep !== "none" && (
+        <div
+          className="anim-fade fixed inset-0 z-50 flex items-end justify-center bg-[#092238]/55 backdrop-blur-[1px] sm:items-center"
+          onClick={() => {
+            setPinStep("none");
+            setConfirming(true);
+          }}
+        >
+          <div
+            className="anim-sheet w-full max-w-md rounded-t-3xl bg-white p-5 pb-7 shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#d5dde3] sm:hidden" aria-hidden />
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#007db6]">
+              Transfer Security
+            </p>
+            <h3 className="mt-1 font-display text-lg font-extrabold text-[#12242f]">
+              {pinStep === "entry" ? "Enter Transfer PIN" : "Create Your Transfer PIN"}
+            </h3>
+            <p className="mt-1 text-[12px] text-[#5b6770]">
+              {pinStep === "entry"
+                ? `Authorize ${formatCurrency(parsed || 0)} to continue.`
+                : "First transfer only: create a 4 digit PIN for future approvals."}
+            </p>
+
+            {pinStep === "entry" ? (
+              <div className="mt-4 flex justify-center gap-2">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <span
+                    key={`entry-dot-${idx}`}
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[#d3dce2] text-lg font-bold text-[#011a29]"
+                  >
+                    {idx < transferPin.length ? "*" : "-"}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSetupPinField("new")}
+                    className={`rounded-lg border px-3 py-2 text-left ${
+                      setupPinField === "new" ? "border-[#007db6] bg-[#eef7fb]" : "border-[#d3dce2]"
+                    }`}
+                  >
+                    <p className="text-[11px] font-bold text-[#5b6770]">Set PIN</p>
+                    <p className="font-mono text-[14px] font-bold text-[#011a29]">
+                      {setupPin.padEnd(4, "-").replace(/\d/g, "*")}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSetupPinField("confirm")}
+                    className={`rounded-lg border px-3 py-2 text-left ${
+                      setupPinField === "confirm" ? "border-[#007db6] bg-[#eef7fb]" : "border-[#d3dce2]"
+                    }`}
+                  >
+                    <p className="text-[11px] font-bold text-[#5b6770]">Confirm PIN</p>
+                    <p className="font-mono text-[14px] font-bold text-[#011a29]">
+                      {confirmSetupPin.padEnd(4, "-").replace(/\d/g, "*")}
+                    </p>
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#7a8894]">
+                  Active field: {setupPinField === "new" ? "Set PIN" : "Confirm PIN"}
+                </p>
+              </div>
+            )}
+
+            {pinError && <p className="mt-3 text-center text-[12px] font-semibold text-[#b3261e]">{pinError}</p>}
+
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  onClick={() => appendPinDigit(digit)}
+                  className="rounded-lg border border-[#d3dce2] bg-white py-3 font-mono text-base font-extrabold text-[#011a29]"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={clearPinDigits}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 text-[12px] font-bold text-[#51606c]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => appendPinDigit("0")}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 font-mono text-base font-extrabold text-[#011a29]"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                onClick={deletePinDigit}
+                className="rounded-lg border border-[#d3dce2] bg-white py-3 text-[12px] font-bold text-[#51606c]"
+              >
+                Delete
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={pinLoading}
+              onClick={pinStep === "entry" ? confirmExistingPin : confirmSetupPinAndTransfer}
+              className="mt-4 w-full rounded-full bg-[#007db6] py-3.5 text-[13px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {pinLoading
+                ? "Authorizing..."
+                : `${pinStep === "entry" ? "Confirm Transfer" : "Save PIN & Confirm"} · ${formatCurrency(parsed || 0)}`}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPinStep("none");
+                setConfirming(true);
+              }}
+              className="mt-2 w-full py-2 text-[12px] font-bold text-[#51606c]"
+            >
+              ← Back to review
+            </button>
+          </div>
+        </div>
       )}
       <header className="flex h-14 items-center justify-between bg-[#083b56] px-3">
         <button
