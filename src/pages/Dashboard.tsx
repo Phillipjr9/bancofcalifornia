@@ -50,7 +50,13 @@ import {
   type TransactionItem,
 } from "../data/dashboardData";
 import { dashboardHref, navigate, type AccountId, type DashboardSection } from "../lib/router";
-import { hasHydrationAttempted, syncKeyToDatabase } from "../lib/dbSync";
+import {
+  getCachedStateValue,
+  hasHydrationAttempted,
+  removeCachedStateValue,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../lib/dbSync";
 import { getActiveLinkedExternalAccounts } from "../lib/externalAccounts";
 
 const NOTIFICATIONS = [
@@ -113,14 +119,8 @@ const ACCOUNTS_KEY = "boc-accounts-v2";
 const TRANSACTIONS_KEY = "boc-transactions-v2";
 
 function loadStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as T;
-    return Array.isArray(parsed) ? parsed : fallback;
-  } catch {
-    return fallback;
-  }
+  const cached = getCachedStateValue<T>(key, fallback);
+  return Array.isArray(cached) ? cached : fallback;
 }
 
 type ActiveCustomer = { id?: string; name: string; email?: string };
@@ -152,10 +152,11 @@ function customerInitials(name: string): string {
 function isPrimaryProfileRestricted(): boolean {
   try {
     const active = readActiveCustomer();
-    const raw = window.localStorage.getItem("banc-admin:customers-v2");
-    if (!raw) return false;
-    const list = JSON.parse(raw) as { id?: string; name?: string; email?: string; status?: string }[];
-    if (!Array.isArray(list)) return false;
+    const list = getCachedStateValue<{ id?: string; name?: string; email?: string; status?: string }[]>(
+      "banc-admin:customers-v2",
+      [],
+    );
+    if (!Array.isArray(list) || list.length === 0) return false;
     const matched = list.find(
       (c) =>
         (active.id && c.id === active.id) ||
@@ -171,15 +172,13 @@ function isPrimaryProfileRestricted(): boolean {
 function isBusinessOnlyActiveProfile(): boolean {
   try {
     const active = readActiveCustomer();
-    const raw = window.localStorage.getItem("banc-admin:customers-v2");
-    if (!raw) return false;
-    const list = JSON.parse(raw) as {
+    const list = getCachedStateValue<{
       id?: string;
       name?: string;
       email?: string;
       segment?: "Personal" | "Business" | "Private";
-    }[];
-    if (!Array.isArray(list)) return false;
+    }[]>("banc-admin:customers-v2", []);
+    if (!Array.isArray(list) || list.length === 0) return false;
     const matched = list.find(
       (c) =>
         (active.id && c.id === active.id) ||
@@ -259,10 +258,10 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   useEffect(() => {
     try {
       if (hasHydrationAttempted() || accounts.length > 0 || localStorage.getItem(ACCOUNTS_KEY) !== null) {
-        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+        setCachedStateValue(ACCOUNTS_KEY, accounts);
       }
     } catch {
-      /* storage unavailable */
+      setCachedStateValue(ACCOUNTS_KEY, accounts);
     }
     syncKeyToDatabase(ACCOUNTS_KEY, accounts);
   }, [accounts]);
@@ -270,21 +269,17 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   useEffect(() => {
     try {
       if (hasHydrationAttempted() || transactions.length > 0 || localStorage.getItem(TRANSACTIONS_KEY) !== null) {
-        localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(transactions));
+        setCachedStateValue(TRANSACTIONS_KEY, transactions);
       }
     } catch {
-      /* storage unavailable */
+      setCachedStateValue(TRANSACTIONS_KEY, transactions);
     }
     syncKeyToDatabase(TRANSACTIONS_KEY, transactions);
   }, [transactions]);
 
   const resetDemoData = () => {
-    try {
-      localStorage.removeItem(ACCOUNTS_KEY);
-      localStorage.removeItem(TRANSACTIONS_KEY);
-    } catch {
-      /* ignore */
-    }
+    removeCachedStateValue(ACCOUNTS_KEY);
+    removeCachedStateValue(TRANSACTIONS_KEY);
     setAccounts([]);
     setTransactions([]);
     setProfileOpen(false);

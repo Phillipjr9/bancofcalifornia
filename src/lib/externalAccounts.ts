@@ -1,4 +1,4 @@
-import { syncKeyToDatabase } from "./dbSync";
+import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 export type LinkedExternalAccountStatus = "Active" | "Pending Verification" | "Revoked";
 
@@ -77,16 +77,14 @@ function sanitizeAccount(raw: LinkedExternalAccount): LinkedExternalAccount | nu
 }
 
 function writeLinkedExternalAccounts(accounts: LinkedExternalAccount[]): void {
-  window.localStorage.setItem(EXTERNAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+  setCachedStateValue(EXTERNAL_ACCOUNTS_KEY, accounts);
   syncKeyToDatabase(EXTERNAL_ACCOUNTS_KEY, accounts);
   window.dispatchEvent(new Event("boc-external-accounts-updated"));
 }
 
 export function getLinkedExternalAccounts(): LinkedExternalAccount[] {
   try {
-    const raw = window.localStorage.getItem(EXTERNAL_ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as LinkedExternalAccount[];
+    const parsed = getCachedStateValue<LinkedExternalAccount[]>(EXTERNAL_ACCOUNTS_KEY, []);
     if (!Array.isArray(parsed)) return [];
     let needsUpgrade = false;
     const clean = parsed

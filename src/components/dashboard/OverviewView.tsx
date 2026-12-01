@@ -132,15 +132,23 @@ export function OverviewView({
     .reduce((s, a) => s + a.available, 0);
 
   const spending = useMemo(() => {
+    const accountIds = new Set(accounts.map((a) => a.id));
     const map = new Map<string, number>();
     for (const t of transactions) {
-      if (t.accountId !== "checking" || t.amount >= 0) continue;
+      if ((accountIds.size > 0 && !accountIds.has(t.accountId)) || t.amount >= 0) continue;
       map.set(t.category, (map.get(t.category) ?? 0) + Math.abs(t.amount));
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  }, [transactions]);
+  }, [transactions, accounts]);
   const spendTotal = spending.reduce((s, [, v]) => s + v, 0) || 1;
   const spendColors = ["#007db6", "#30bced", "#516f82", "#e0a400", "#7f95a5"];
+  const recentTransactions = useMemo(
+    () =>
+      transactions
+        .filter((t) => accounts.length === 0 || accounts.some((a) => a.id === t.accountId))
+        .slice(0, 8),
+    [transactions, accounts],
+  );
 
   const groups: {
     title: string;
@@ -494,6 +502,74 @@ export function OverviewView({
               </ul>
             )}
           </section>
+
+          {/* Recent Transaction History across accounts */}
+          <section className="anim-fade-up overflow-hidden rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef1f4] px-5 py-3.5 sm:px-6">
+              <div>
+                <h2 className="font-display text-[15px] font-bold text-[#12242f]">
+                  Recent Transaction History
+                </h2>
+                <p className="text-[11px] text-[#7a8894]">
+                  {transactions.length.toLocaleString()} total ledger entries · click an account to view full searchable history
+                </p>
+              </div>
+              {primaryDepositAccount && (
+                <button
+                  type="button"
+                  onClick={() => onSelectAccount(primaryDepositAccount.id)}
+                  className="inline-flex items-center gap-1 text-[12px] font-bold text-[#007db6] hover:underline"
+                >
+                  Full {primaryDepositAccount.shortName} history <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </header>
+            {recentTransactions.length === 0 ? (
+              <p className="px-5 py-8 text-center text-xs text-[#7a8894] sm:px-6">
+                No recent transactions yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#f0f3f6]">
+                {recentTransactions.map((tx) => {
+                  const txAccount = accounts.find((a) => a.id === tx.accountId);
+                  return (
+                    <li key={tx.id}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectAccount(tx.accountId)}
+                        className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[#f2f8fc] sm:px-6"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[13.5px] font-semibold text-[#12242f]">
+                            {tx.merchant}
+                          </p>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#7a8894]">
+                            <span>{tx.date}</span>
+                            <span className="text-[#c3cdd4]">·</span>
+                            <span>{txAccount ? `${txAccount.shortName} (${txAccount.mask})` : tx.accountId}</span>
+                            <span className="text-[#c3cdd4]">·</span>
+                            <span>{tx.method}</span>
+                            {tx.status === "Pending" && (
+                              <span className="rounded-full bg-[#fff8e8] px-2 py-0.5 text-[10px] font-bold text-[#b27b00]">
+                                Pending
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[13.5px] font-bold tabular-nums ${
+                            tx.amount >= 0 ? "text-[#1e7b45]" : "text-[#12242f]"
+                          }`}
+                        >
+                          {formatCurrency(tx.amount, true)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         </div>
 
         {/* Right rail */}
@@ -528,8 +604,10 @@ export function OverviewView({
           {/* Spending snapshot */}
           <section className="rounded-xl border border-[#e2e7ec] bg-white p-5 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-[15px] font-bold text-[#12242f]">Personal spending</h2>
-              <span className="text-[11px] font-semibold text-[#7a8894]">This cycle</span>
+              <h2 className="font-display text-[15px] font-bold text-[#12242f]">
+                {accounts.every((a) => a.group === "business") ? "Operating outflows" : "Spending snapshot"}
+              </h2>
+              <span className="text-[11px] font-semibold text-[#7a8894]">Recent activity</span>
             </div>
             <div className="anim-bar-x mt-4 flex h-3 w-full overflow-hidden rounded-full bg-[#eef2f5]">
               {spending.map(([cat, val], i) => (
@@ -547,13 +625,15 @@ export function OverviewView({
                 </li>
               ))}
             </ul>
-            <button
-              type="button"
-              onClick={() => onSelectAccount("checking")}
-              className="mt-4 inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6] hover:underline"
-            >
-              View checking activity <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            {primaryDepositAccount && (
+              <button
+                type="button"
+                onClick={() => onSelectAccount(primaryDepositAccount.id)}
+                className="mt-4 inline-flex items-center gap-1.5 text-[12px] font-bold text-[#007db6] hover:underline"
+              >
+                View {primaryDepositAccount.shortName.toLowerCase()} activity <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </section>
 
           {/* Alerts */}

@@ -44,7 +44,13 @@ import {
   type AuditEntry,
 } from "../data/adminData";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
-import { clearDatabaseState, hasHydrationAttempted, syncKeyToDatabase } from "../lib/dbSync";
+import {
+  clearDatabaseState,
+  getCachedStateValue,
+  hasHydrationAttempted,
+  setCachedStateValue,
+  syncKeyToDatabase,
+} from "../lib/dbSync";
 import {
   addLinkedExternalAccount,
   EXTERNAL_ACCOUNTS_KEY,
@@ -137,14 +143,8 @@ const SHARED_ACCOUNTS_KEY = "boc-accounts-v2";
 const SHARED_TRANSACTIONS_KEY = "boc-transactions-v2";
 
 function readSharedState<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as T;
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
-  } catch {
-    return fallback;
-  }
+  const parsed = getCachedStateValue<T>(key, fallback);
+  return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
 }
 
 function writeSharedState<T>(key: string, value: T) {
@@ -154,21 +154,16 @@ function writeSharedState<T>(key: string, value: T) {
       (Array.isArray(value) ? value.length > 0 : Boolean(value)) ||
       window.localStorage.getItem(key) !== null
     ) {
-      window.localStorage.setItem(key, JSON.stringify(value));
+      setCachedStateValue(key, value);
     }
   } catch {
-    // State remains available for the current session even if storage is unavailable.
+    setCachedStateValue(key, value);
   }
   syncKeyToDatabase(key, value);
 }
 
 function readDemoState<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(`banc-admin:${key}`);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+  return getCachedStateValue<T>(`banc-admin:${key}`, fallback);
 }
 
 function writeDemoState<T>(key: string, value: T) {
@@ -179,10 +174,10 @@ function writeDemoState<T>(key: string, value: T) {
       (Array.isArray(value) ? value.length > 0 : true) ||
       window.localStorage.getItem(storageKey) !== null
     ) {
-      window.localStorage.setItem(storageKey, JSON.stringify(value));
+      setCachedStateValue(storageKey, value);
     }
   } catch {
-    // State remains available for the current session even if storage is unavailable.
+    setCachedStateValue(storageKey, value);
   }
   syncKeyToDatabase(storageKey, value);
 }

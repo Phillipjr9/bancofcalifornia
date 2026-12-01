@@ -781,12 +781,19 @@ function AccountScreen({
         Note: Available balance includes memo posted activity.
       </p>
 
-      {/* LAST 5 TRANSACTIONS */}
+      {/* TRANSACTION HISTORY */}
       <div className="pt-4">
         <div className="flex items-center justify-between px-4">
-          <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
-            LAST 5 TRANSACTIONS
-          </h2>
+          <div>
+            <h2 className="text-[14.5px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+              TRANSACTION HISTORY
+            </h2>
+            {transactions.length > 0 && (
+              <p className="text-[11.5px] text-[#7a8894]">
+                Showing {txStart + 1}–{Math.min(txStart + PAGE_SIZE, transactions.length)} of {transactions.length.toLocaleString()}
+              </p>
+            )}
+          </div>
           {transactions.length > PAGE_SIZE && (
             <div className="flex items-center gap-2">
               <button

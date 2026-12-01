@@ -327,6 +327,14 @@ export function CashFlowChart({
 /* ============================================================================
    3. ACTIVITY LIST — Banno-style, grouped by date, pending first
    ============================================================================ */
+function txSortTime(dateStr: string): number {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return Date.parse(`${dateStr}T12:00:00Z`);
+  }
+  const parsed = Date.parse(dateStr);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 function methodGlyph(method: TransactionItem["method"]) {
   switch (method) {
     case "Zelle®":
@@ -367,7 +375,7 @@ export function TransactionLedger({
   const PAGE_SIZE = 20;
 
   const filtered = useMemo(() => {
-    return transactions.filter((t) => {
+    const matched = transactions.filter((t) => {
       if (filter === "credits" && t.amount < 0) return false;
       if (filter === "debits" && t.amount >= 0) return false;
       if (filter === "pending" && t.status !== "Pending") return false;
@@ -377,10 +385,17 @@ export function TransactionLedger({
           t.merchant.toLowerCase().includes(q) ||
           t.category.toLowerCase().includes(q) ||
           t.method.toLowerCase().includes(q) ||
-          t.reference.toLowerCase().includes(q)
+          t.reference.toLowerCase().includes(q) ||
+          (t.memo?.toLowerCase().includes(q) ?? false)
         );
       }
       return true;
+    });
+    return [...matched].sort((a, b) => {
+      if (a.status === "Pending" && b.status !== "Pending") return -1;
+      if (a.status !== "Pending" && b.status === "Pending") return 1;
+      const diff = txSortTime(b.date) - txSortTime(a.date);
+      return diff !== 0 ? diff : b.date.localeCompare(a.date);
     });
   }, [transactions, query, filter]);
 

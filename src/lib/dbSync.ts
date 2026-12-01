@@ -1,9 +1,58 @@
 const SYNC_TIMEOUT_MS = 400;
 const pendingTimers = new Map<string, number>();
+const memoryStateStore = new Map<string, unknown>();
 let hydrationAttempted = false;
 
 export function hasHydrationAttempted(): boolean {
   return hydrationAttempted;
+}
+
+/**
+ * Safely writes serialized JSON to localStorage while always keeping an in-memory copy
+ * so oversized ledgers (e.g. 10,000+ transactions exceeding Safari/Chrome 5 MB localStorage quota)
+ * never throw QuotaExceededError or abort database hydration.
+ */
+export function setCachedStateValue(key: string, value: unknown): boolean {
+  memoryStateStore.set(key, value);
+  const serialized = JSON.stringify(value);
+  try {
+    if (window.localStorage.getItem(key) !== serialized) {
+      window.localStorage.setItem(key, serialized);
+      return true;
+    }
+    return false;
+  } catch {
+    // QuotaExceededError or storage restricted — memoryStateStore retains the full value
+    return true;
+  }
+}
+
+/**
+ * Reads state from the in-memory store first (guaranteeing oversized hydrated payloads are returned intact),
+ * falling back to localStorage and then the caller's fallback.
+ */
+export function getCachedStateValue<T>(key: string, fallback: T): T {
+  if (memoryStateStore.has(key)) {
+    return memoryStateStore.get(key) as T;
+  }
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as T;
+    memoryStateStore.set(key, parsed);
+    return parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+export function removeCachedStateValue(key: string): void {
+  memoryStateStore.delete(key);
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
 }
 
 function getStateApiUrl(): string | null {
@@ -49,7 +98,7 @@ export async function hydrateFromDatabase(): Promise<boolean> {
                 const rec = item as Record<string, unknown>;
                 return { ...rec, status: rec.status === "Revoked" ? "Revoked" : "Active" };
               });
-              window.localStorage.setItem(key, JSON.stringify(upgradedLocal));
+              setCachedStateValue(key, upgradedLocal);
               fetch(apiUrl, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
@@ -80,9 +129,7 @@ export async function hydrateFromDatabase(): Promise<boolean> {
                 }
               }
               const merged = Array.from(mergedMap.values());
-              const mergedStr = JSON.stringify(merged);
-              if (window.localStorage.getItem(key) !== mergedStr) {
-                window.localStorage.setItem(key, mergedStr);
+              if (setCachedStateValue(key, merged)) {
                 updated = true;
               }
               if (addedFromLocal) {
@@ -98,9 +145,7 @@ export async function hydrateFromDatabase(): Promise<boolean> {
             /* fall through to standard hydration */
           }
         }
-        const serialized = JSON.stringify(value);
-        if (window.localStorage.getItem(key) !== serialized) {
-          window.localStorage.setItem(key, serialized);
+        if (setCachedStateValue(key, value)) {
           updated = true;
         }
       }
@@ -144,6 +189,7 @@ export function syncKeyToDatabase(key: string, value: unknown): void {
  * Clears all persisted app state in Neon Postgres (/api/state).
  */
 export function clearDatabaseState(): void {
+  memoryStateStore.clear();
   const apiUrl = getStateApiUrl();
   if (!apiUrl) return;
   fetch(apiUrl, { method: "DELETE" }).catch(() => {
