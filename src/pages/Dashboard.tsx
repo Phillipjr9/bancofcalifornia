@@ -51,6 +51,7 @@ import {
 } from "../data/dashboardData";
 import { dashboardHref, navigate, type AccountId, type DashboardSection } from "../lib/router";
 import { syncKeyToDatabase } from "../lib/dbSync";
+import { getActiveLinkedExternalAccounts } from "../lib/externalAccounts";
 
 const NOTIFICATIONS = [
   {
@@ -387,7 +388,10 @@ export function Dashboard({ section }: { section: DashboardSection }) {
       (a) => a.id === section && a.kind === "deposit" && a.id !== "cd",
     );
     const from = activeDeposit?.id ?? transferableDeposits[0]?.id ?? "checking";
-    const to = transferableDeposits.find((a) => a.id !== from)?.id ?? from;
+    const otherDeposit = transferableDeposits.find((a) => a.id !== from)?.id;
+    const extFirst = getActiveLinkedExternalAccounts()[0];
+    const to: AccountId | `ext:${string}` =
+      otherDeposit ?? (extFirst ? `ext:${extFirst.id}` : from);
     return { from, to };
   };
 
@@ -1026,7 +1030,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           {section === "payments" && (
             <BillPayView accounts={accounts} transactions={transactions} onExecuteTransfer={executeTransfer} />
           )}
-          {section === "settings" && <SecuritySettingsView />}
+          {section === "settings" && <SecuritySettingsView onOpenModal={setModal} />}
           </div>
         </main>
       </div>

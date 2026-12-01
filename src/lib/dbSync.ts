@@ -34,6 +34,66 @@ export async function hydrateFromDatabase(): Promise<boolean> {
     let updated = false;
     for (const [key, value] of Object.entries(json.data)) {
       if (value !== null && value !== undefined) {
+        if (key === "boc-linked-external-accounts-v1" && Array.isArray(value)) {
+          try {
+            const localRaw = window.localStorage.getItem(key);
+            const localParsed = localRaw ? (JSON.parse(localRaw) as { id?: string }[]) : [];
+            if (Array.isArray(localParsed) && localParsed.length > 0 && value.length === 0) {
+              // Preserve existing browser-linked external accounts and sync them up to the database
+              const upgradedLocal = localParsed.map((item) => {
+                if (!item || typeof item !== "object") return item;
+                const rec = item as Record<string, unknown>;
+                return { ...rec, status: rec.status === "Revoked" ? "Revoked" : "Active" };
+              });
+              window.localStorage.setItem(key, JSON.stringify(upgradedLocal));
+              fetch(apiUrl, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ key, value: upgradedLocal }),
+              }).catch(() => {});
+              updated = true;
+              continue;
+            }
+            if (Array.isArray(localParsed) && localParsed.length > 0 && value.length > 0) {
+              // Merge local + remote by id, preserving Revoked while upgrading any Pending Verification to Active
+              const mergedMap = new Map<string, Record<string, unknown>>();
+              for (const item of value as Record<string, unknown>[]) {
+                if (item && typeof item.id === "string") {
+                  mergedMap.set(item.id, {
+                    ...item,
+                    status: item.status === "Revoked" ? "Revoked" : "Active",
+                  });
+                }
+              }
+              let addedFromLocal = false;
+              for (const item of localParsed as Record<string, unknown>[]) {
+                if (item && typeof item.id === "string" && !mergedMap.has(item.id)) {
+                  mergedMap.set(item.id, {
+                    ...item,
+                    status: item.status === "Revoked" ? "Revoked" : "Active",
+                  });
+                  addedFromLocal = true;
+                }
+              }
+              const merged = Array.from(mergedMap.values());
+              const mergedStr = JSON.stringify(merged);
+              if (window.localStorage.getItem(key) !== mergedStr) {
+                window.localStorage.setItem(key, mergedStr);
+                updated = true;
+              }
+              if (addedFromLocal) {
+                fetch(apiUrl, {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ key, value: merged }),
+                }).catch(() => {});
+              }
+              continue;
+            }
+          } catch {
+            /* fall through to standard hydration */
+          }
+        }
         const serialized = JSON.stringify(value);
         if (window.localStorage.getItem(key) !== serialized) {
           window.localStorage.setItem(key, serialized);

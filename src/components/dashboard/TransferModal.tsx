@@ -3,7 +3,7 @@ import { formatCurrency, type AccountRecord } from "../../data/dashboardData";
 import type { AccountId } from "../../lib/router";
 import {
   EXTERNAL_ACCOUNTS_KEY,
-  getLinkedExternalAccounts,
+  getActiveLinkedExternalAccounts,
   type LinkedExternalAccount,
 } from "../../lib/externalAccounts";
 import {
@@ -16,7 +16,11 @@ import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionA
 
 export type ActionModalKind =
   | null
-  | { kind: "transfer"; defaultFrom?: AccountId; defaultTo?: AccountId }
+  | {
+      kind: "transfer";
+      defaultFrom?: AccountId | `ext:${string}`;
+      defaultTo?: AccountId | `ext:${string}`;
+    }
   | { kind: "zelle"; accountId: AccountId }
   | { kind: "deposit"; accountId: AccountId }
   | { kind: "wire"; accountId: AccountId }
@@ -64,7 +68,11 @@ export function TransferModal({
   const transferableDeposits = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
   const fallbackTransferFrom: AccountId = transferableDeposits[0]?.id ?? "checking";
 
-  const defaultFrom: AccountId =
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getActiveLinkedExternalAccounts(),
+  );
+
+  const defaultFrom: TransferEndpointChoice =
     modal?.kind === "transfer"
       ? modal.defaultFrom ?? fallbackTransferFrom
       : modal?.kind === "zelle" || modal?.kind === "wire"
@@ -75,10 +83,11 @@ export function TransferModal({
             ? "business-checking"
             : "business-credit";
 
-  const fallbackTransferTo: AccountId =
-    transferableDeposits.find((a) => a.id !== defaultFrom)?.id ?? defaultFrom;
+  const fallbackTransferTo: TransferEndpointChoice =
+    transferableDeposits.find((a) => a.id !== defaultFrom)?.id ??
+    (linkedExternalAccounts[0] ? `ext:${linkedExternalAccounts[0].id}` : defaultFrom);
 
-  const defaultTo: AccountId =
+  const defaultTo: TransferEndpointChoice =
     modal?.kind === "transfer"
       ? modal.defaultTo ?? fallbackTransferTo
       : modal?.kind === "deposit"
@@ -91,9 +100,6 @@ export function TransferModal({
 
   const [transferFromChoice, setTransferFromChoice] = useState<TransferEndpointChoice>(defaultFrom);
   const [transferToChoice, setTransferToChoice] = useState<TransferEndpointChoice>(defaultTo);
-  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
-    getLinkedExternalAccounts(),
-  );
   const [amount, setAmount] = useState(
     modal?.kind === "pay-liability"
       ? String(modal.suggestedAmount)
@@ -124,18 +130,33 @@ export function TransferModal({
 
   useEffect(() => {
     const refreshExternalAccounts = () => {
-      setLinkedExternalAccounts(getLinkedExternalAccounts());
+      setLinkedExternalAccounts(getActiveLinkedExternalAccounts());
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternalAccounts();
     };
     window.addEventListener("boc-external-accounts-updated", refreshExternalAccounts);
+    window.addEventListener("boc-db-hydrated", refreshExternalAccounts);
     window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener("boc-external-accounts-updated", refreshExternalAccounts);
+      window.removeEventListener("boc-db-hydrated", refreshExternalAccounts);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
+
+  useEffect(() => {
+    if (!modal) return;
+    setTransferFromChoice(defaultFrom);
+    setTransferToChoice(defaultTo);
+    setStage("form");
+    setError("");
+    setDoneRef(null);
+    setPendingPayload(null);
+    setPendingExternalFrom(null);
+    setPendingExternalTo(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal]);
 
   if (!modal) return null;
 
@@ -596,8 +617,7 @@ export function TransferModal({
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-[#5b6770]">
               Your balances and transaction ledger have been updated immediately for{" "}
-              <strong className="text-[#011a29]">{formatCurrency(parsedAmount)}</strong>. No external
-              funds were moved.
+              <strong className="text-[#011a29]">{formatCurrency(parsedAmount)}</strong>.
             </p>
             <div className="mt-4 inline-block rounded-sm border border-[#d6dfe5] bg-[#f4f7f9] px-4 py-2 font-mono text-xs font-bold text-[#011a29]">
               Confirmation: {doneRef}
@@ -973,16 +993,25 @@ export function TransferModal({
                     onChange={(e) => setTransferFromChoice(e.target.value as TransferEndpointChoice)}
                     className="h-11 w-full rounded-sm border border-[#c9d4dc] bg-white px-3 text-xs font-semibold text-[#011a29] outline-none focus:border-[#007db6]"
                   >
-                    {transferableDeposits.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.shortName} ({a.mask}) — {formatCurrency(a.available)}
-                      </option>
-                    ))}
-                    {linkedExternalAccounts.map((account) => (
-                      <option key={`from-${account.id}`} value={`ext:${account.id}`}>
-                        {account.bank} ({account.accountType} •••• {account.last4})
-                      </option>
-                    ))}
+                    <optgroup label="Banc of California Accounts">
+                      {transferableDeposits.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.shortName} ({a.mask}) — {formatCurrency(a.available)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {linkedExternalAccounts.length > 0 && (
+                      <optgroup label="Linked External Accounts">
+                        {linkedExternalAccounts.map((account) => (
+                          <option key={`from-${account.id}`} value={`ext:${account.id}`}>
+                            {account.nickname
+                              ? `${account.nickname} · ${account.bank}`
+                              : account.bank}{" "}
+                            ({account.accountType} •••• {account.last4})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -994,16 +1023,25 @@ export function TransferModal({
                     onChange={(e) => setTransferToChoice(e.target.value as TransferEndpointChoice)}
                     className="h-11 w-full rounded-sm border border-[#c9d4dc] bg-white px-3 text-xs font-semibold text-[#011a29] outline-none focus:border-[#007db6]"
                   >
-                    {transferableDeposits.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.shortName} ({a.mask})
-                      </option>
-                    ))}
-                    {linkedExternalAccounts.map((account) => (
-                      <option key={`to-${account.id}`} value={`ext:${account.id}`}>
-                        {account.bank} ({account.accountType} •••• {account.last4})
-                      </option>
-                    ))}
+                    <optgroup label="Banc of California Accounts">
+                      {transferableDeposits.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.shortName} ({a.mask})
+                        </option>
+                      ))}
+                    </optgroup>
+                    {linkedExternalAccounts.length > 0 && (
+                      <optgroup label="Linked External Accounts">
+                        {linkedExternalAccounts.map((account) => (
+                          <option key={`to-${account.id}`} value={`ext:${account.id}`}>
+                            {account.nickname
+                              ? `${account.nickname} · ${account.bank}`
+                              : account.bank}{" "}
+                            ({account.accountType} •••• {account.last4})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
               </div>

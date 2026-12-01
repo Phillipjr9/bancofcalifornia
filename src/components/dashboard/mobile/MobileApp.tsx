@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { formatCurrency, type AccountRecord, type TransactionItem } from "../../../data/dashboardData";
 import type { ActionModalKind, TransferPayload } from "../TransferModal";
+import {
+  EXTERNAL_ACCOUNTS_KEY,
+  getLinkedExternalAccounts,
+  type LinkedExternalAccount,
+} from "../../../lib/externalAccounts";
 import { navigate, type AccountId, type DashboardSection } from "../../../lib/router";
 import { ArrowLeftIcon, ArrowRight, CardIcon, ChatIcon, CloseIcon } from "../../icons";
 import {
@@ -173,6 +178,8 @@ export function MobileApp({
                 onOpenAlerts={() => setScreen("alerts")}
                 onOpenDelivery={() => setScreen("delivery")}
                 onOpenZelle={openZelle}
+                onOpenSettings={() => setScreen("settings")}
+                onOpenModal={onOpenModal}
               />
             )}
             {screen === "account" && (
@@ -191,6 +198,7 @@ export function MobileApp({
                   selected?.kind === "deposit" && selected.id !== "cd" ? selected.id : undefined
                 }
                 onExecuteTransfer={onExecuteTransfer}
+                onOpenSettings={() => setScreen("settings")}
                 onClose={() => setScreen("home")}
               />
             )}
@@ -218,7 +226,7 @@ export function MobileApp({
               <div className="boc-pop">
                 <SubHeader title="Settings & Security" onBack={() => setScreen("home")} />
                 <div className="px-3 py-3">
-                  <SecuritySettingsView />
+                  <SecuritySettingsView onOpenModal={onOpenModal} />
                 </div>
               </div>
             )}
@@ -385,6 +393,8 @@ function HomeScreen({
   onOpenAlerts,
   onOpenDelivery,
   onOpenZelle,
+  onOpenSettings,
+  onOpenModal,
 }: {
   accounts: AccountRecord[];
   onOpenAccount: (id: AccountId) => void;
@@ -392,8 +402,29 @@ function HomeScreen({
   onOpenAlerts: () => void;
   onOpenDelivery: () => void;
   onOpenZelle: () => void;
+  onOpenSettings: () => void;
+  onOpenModal: (m: ActionModalKind) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getLinkedExternalAccounts(),
+  );
+
+  useEffect(() => {
+    const refreshExternal = () => setLinkedExternalAccounts(getLinkedExternalAccounts());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternal();
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshExternal);
+    window.addEventListener("boc-db-hydrated", refreshExternal);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-external-accounts-updated", refreshExternal);
+      window.removeEventListener("boc-db-hydrated", refreshExternal);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
   const visible = showAll ? accounts : accounts.slice(0, 5);
   const activeName = (() => {
     try {
@@ -520,6 +551,75 @@ function HomeScreen({
             );
           })}
         </ul>
+      </div>
+
+      <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />
+
+      {/* Linked External Accounts on Mobile Home */}
+      <div className="px-4 py-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[13px] font-bold uppercase tracking-[0.03em] text-[#5b6770]">
+            LINKED EXTERNAL ACCOUNTS
+          </h2>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="text-[13px] font-semibold text-[#005a8c]"
+          >
+            + Link Account
+          </button>
+        </div>
+        {linkedExternalAccounts.length === 0 ? (
+          <p className="mt-2 text-[12.5px] text-[#5b6770]">
+            No external banks linked yet. Tap <strong>+ Link Account</strong> to connect an account for instant transfers.
+          </p>
+        ) : (
+          <ul className="mt-2.5 divide-y divide-[#eef1f4]">
+            {linkedExternalAccounts.map((ext) => (
+              <li key={ext.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-[13.5px] font-bold text-[#12242f]">
+                      {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank}
+                    </p>
+                    {ext.status === "Revoked" ? (
+                      <span className="rounded-xs bg-[#fdecec] px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-[#b3261e]">
+                        Revoked
+                      </span>
+                    ) : (
+                      <span className="rounded-xs bg-[#e6f4ea] px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-[#16794a]">
+                        Verified
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] text-[#5b6770]">
+                    {ext.accountType} •••• {ext.last4} · {ext.accountHolder}
+                  </p>
+                </div>
+                {ext.status === "Active" ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal({ kind: "transfer", defaultFrom: `ext:${ext.id}` })}
+                      className="rounded-full bg-[#007db6] px-3 py-1 text-[11px] font-bold text-white"
+                    >
+                      Add Funds
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal({ kind: "transfer", defaultTo: `ext:${ext.id}` })}
+                      className="rounded-full border border-[#007db6] bg-white px-3 py-1 text-[11px] font-bold text-[#007db6]"
+                    >
+                      Transfer To
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-bold text-[#b3261e]">Transfers disabled</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="h-2.5 border-y border-[#e4e7eb] bg-[#f0f2f4]" aria-hidden />

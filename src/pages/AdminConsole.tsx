@@ -45,6 +45,15 @@ import {
 } from "../data/adminData";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
 import { clearDatabaseState, syncKeyToDatabase } from "../lib/dbSync";
+import {
+  addLinkedExternalAccount,
+  EXTERNAL_ACCOUNTS_KEY,
+  getLinkedExternalAccounts,
+  removeLinkedExternalAccount,
+  revokeLinkedExternalAccount,
+  verifyLinkedExternalAccount,
+  type LinkedExternalAccount,
+} from "../lib/externalAccounts";
 
 type AccountTemplate = {
   key: string;
@@ -93,6 +102,7 @@ const NAV_ITEMS: { id: AdminSection; label: string; icon: typeof GridIcon }[] = 
   { id: "overview", label: "Overview", icon: GridIcon },
   { id: "customers", label: "Customers", icon: UsersIcon },
   { id: "accounts", label: "Accounts", icon: LandmarkIcon },
+  { id: "external-accounts", label: "External Links", icon: TransferIcon },
   { id: "approvals", label: "Approvals", icon: AlertTriangleIcon },
   { id: "cards", label: "Cards", icon: AwardIcon },
   { id: "rates", label: "Rates & Fees", icon: SlidersIcon },
@@ -104,6 +114,7 @@ const SECTION_META: Record<AdminSection, { title: string; sub: string }> = {
   overview: { title: "Operations Overview", sub: "Bank-wide snapshot · Wednesday, February 25, 2026" },
   customers: { title: "Customer Management", sub: "Search, review, and manage customer relationships" },
   accounts: { title: "Account Administration", sub: "All deposit, credit, and loan accounts on the core" },
+  "external-accounts": { title: "Linked External Accounts", sub: "Super Admin control · inspect routing/account details, approve or revoke external ACH links" },
   approvals: { title: "Approvals Queue", sub: "Dual-control wires, ACH batches, and Positive Pay exceptions" },
   cards: { title: "Card Programs", sub: "BancEdge® commercial cards and employee card controls" },
   rates: { title: "Rates & Fees", sub: "Published deposit rates, loan pricing, and platform features" },
@@ -184,6 +195,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const [adminAccounts, setAdminAccounts] = useState<AccountRecord[]>(() => readSharedState(SHARED_ACCOUNTS_KEY, []));
   const [adminTransactions, setAdminTransactions] = useState<TransactionItem[]>(() => readSharedState(SHARED_TRANSACTIONS_KEY, []));
+  const [externalLinks, setExternalLinks] = useState<LinkedExternalAccount[]>(() => getLinkedExternalAccounts());
+  const [externalStatusFilter, setExternalStatusFilter] = useState<"all" | "Active" | "Revoked">("all");
+  const [selectedExternalLink, setSelectedExternalLink] = useState<LinkedExternalAccount | null>(null);
+  const [revokingExternalLink, setRevokingExternalLink] = useState<LinkedExternalAccount | null>(null);
+  const [revokeReasonInput, setRevokeReasonInput] = useState("");
+  const [showAddExternalLink, setShowAddExternalLink] = useState(false);
+  const [newExternalLink, setNewExternalLink] = useState({
+    customerId: "",
+    bank: "",
+    accountHolder: "",
+    routingNumber: "",
+    accountNumber: "",
+    accountType: "Checking" as "Checking" | "Savings",
+    nickname: "",
+  });
   const [showCreateAccount, setShowCreateAccount] = useState(false);
   const [newAccount, setNewAccount] = useState({ name: "", kind: "deposit" as AccountRecord["kind"], balance: "", openedDate: new Date().toISOString().slice(0, 10), owner: "" });
   const [adjustingAccount, setAdjustingAccount] = useState<AccountRecord | null>(null);
@@ -254,6 +280,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const activeAdmin = staff.find((s) => s.id === activeAdminId) ?? staff[0];
   const isSuperAdmin = activeAdmin?.role === "System Admin";
   const canAccess = (sec: AdminSection): boolean => {
+    if (sec === "external-accounts") return isSuperAdmin;
     if (sec === "overview" || isSuperAdmin) return true;
     const perms =
       activeAdmin?.permissions ??
@@ -334,6 +361,101 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       next === "Restricted" ? "warning" : "info",
     );
     notify(`${c.name} is now ${next}.`);
+  };
+
+  const approveExternalAccountAdmin = (ext: LinkedExternalAccount) => {
+    if (!isSuperAdmin) return;
+    const updated = verifyLinkedExternalAccount(ext.id, activeAdmin?.name ?? "Super Admin");
+    setExternalLinks(updated);
+    if (selectedExternalLink?.id === ext.id) {
+      const refreshed = updated.find((x) => x.id === ext.id) ?? null;
+      setSelectedExternalLink(refreshed);
+    }
+    pushAudit(
+      "External linked account approved",
+      `${ext.bank} (${ext.accountType} •••• ${ext.last4} · ABA ${ext.routingNumber}) for ${ext.customerName || ext.accountHolder} manually approved & activated by ${activeAdmin?.name ?? "Super Admin"}.`,
+      "info",
+    );
+    notify(`${ext.bank} •••• ${ext.last4} approved and active for transfers.`);
+  };
+
+  const confirmRevokeExternalAccountAdmin = () => {
+    if (!isSuperAdmin || !revokingExternalLink) return;
+    const target = revokingExternalLink;
+    const reason = revokeReasonInput.trim() || "Manually revoked by Super Admin";
+    const updated = revokeLinkedExternalAccount(target.id, {
+      reviewedBy: activeAdmin?.name ?? "Super Admin",
+      reason,
+    });
+    setExternalLinks(updated);
+    if (selectedExternalLink?.id === target.id) {
+      const refreshed = updated.find((x) => x.id === target.id) ?? null;
+      setSelectedExternalLink(refreshed);
+    }
+    pushAudit(
+      "External linked account revoked",
+      `${target.bank} (${target.accountType} •••• ${target.last4} · ABA ${target.routingNumber}) for ${target.customerName || target.accountHolder} revoked by ${activeAdmin?.name ?? "Super Admin"} · Reason: ${reason}.`,
+      "warning",
+    );
+    notify(`${target.bank} •••• ${target.last4} revoked — ACH transfers disabled.`);
+    setRevokingExternalLink(null);
+    setRevokeReasonInput("");
+  };
+
+  const deleteExternalAccountAdmin = (ext: LinkedExternalAccount) => {
+    if (!isSuperAdmin) return;
+    const updated = removeLinkedExternalAccount(ext.id);
+    setExternalLinks(updated);
+    if (selectedExternalLink?.id === ext.id) setSelectedExternalLink(null);
+    if (revokingExternalLink?.id === ext.id) setRevokingExternalLink(null);
+    pushAudit(
+      "External linked account removed",
+      `${ext.bank} (${ext.accountType} •••• ${ext.last4} · ABA ${ext.routingNumber}) for ${ext.customerName || ext.accountHolder} permanently unlinked by ${activeAdmin?.name ?? "Super Admin"}.`,
+      "warning",
+    );
+    notify(`${ext.bank} •••• ${ext.last4} permanently removed.`);
+  };
+
+  const createExternalAccountAdmin = () => {
+    if (!isSuperAdmin) return;
+    const matchedCustomer =
+      customers.find((c) => c.id === newExternalLink.customerId) ?? customers[0];
+    const holder =
+      newExternalLink.accountHolder.trim() || matchedCustomer?.name || "";
+    const result = addLinkedExternalAccount({
+      bank: newExternalLink.bank,
+      accountHolder: holder,
+      routingNumber: newExternalLink.routingNumber,
+      accountNumber: newExternalLink.accountNumber,
+      confirmAccountNumber: newExternalLink.accountNumber,
+      accountType: newExternalLink.accountType,
+      nickname: newExternalLink.nickname,
+      customerId: matchedCustomer?.id,
+      customerName: matchedCustomer?.name || holder,
+      customerEmail: matchedCustomer?.email,
+    });
+    if (!result.ok) {
+      notify(result.error);
+      return;
+    }
+    setExternalLinks(result.accounts);
+    const created = result.accounts[0];
+    pushAudit(
+      "External linked account provisioned",
+      `${created.bank} (${created.accountType} •••• ${created.last4} · ABA ${created.routingNumber}) linked & approved for ${created.customerName || created.accountHolder} by ${activeAdmin?.name ?? "Super Admin"}.`,
+      "info",
+    );
+    notify(`Linked & approved ${created.bank} •••• ${created.last4} for ${created.customerName || created.accountHolder}.`);
+    setNewExternalLink({
+      customerId: "",
+      bank: "",
+      accountHolder: "",
+      routingNumber: "",
+      accountNumber: "",
+      accountType: "Checking",
+      nickname: "",
+    });
+    setShowAddExternalLink(false);
   };
 
   const toggleCardFrozen = (id: string) => {
@@ -1033,6 +1155,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     });
   }, [audit, query, auditSeverityFilter]);
 
+  const filteredExternalLinks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return externalLinks.filter((ext) => {
+      if (externalStatusFilter !== "all" && ext.status !== externalStatusFilter) return false;
+      if (!q) return true;
+      return `${ext.bank} ${ext.accountHolder} ${ext.routingNumber} ${ext.last4} ${ext.accountNumber ?? ""} ${ext.nickname ?? ""} ${ext.customerName ?? ""} ${ext.customerEmail ?? ""} ${ext.customerId ?? ""}`.toLowerCase().includes(q);
+    });
+  }, [externalLinks, query, externalStatusFilter]);
+
   const totalDeposits = useMemo(
     () => adminAccounts.filter((a) => a.kind === "deposit").reduce((s, a) => s + a.balance, 0),
     [adminAccounts]
@@ -1070,26 +1201,44 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       setStaff(readDemoState("staff-v2", ADMIN_STAFF));
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
+      setExternalLinks(getLinkedExternalAccounts());
       setAudit(readDemoState("audit-v2", SEED_AUDIT));
     };
+    const onExternalUpdated = () => {
+      setExternalLinks(getLinkedExternalAccounts());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === EXTERNAL_ACCOUNTS_KEY) {
+        setExternalLinks(getLinkedExternalAccounts());
+      }
+    };
     window.addEventListener("boc-db-hydrated", onHydrated);
-    return () => window.removeEventListener("boc-db-hydrated", onHydrated);
+    window.addEventListener("boc-external-accounts-updated", onExternalUpdated);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", onHydrated);
+      window.removeEventListener("boc-external-accounts-updated", onExternalUpdated);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (selectedCustomer) setSelectedCustomer(null);
+      if (revokingExternalLink) setRevokingExternalLink(null);
+      else if (selectedExternalLink) setSelectedExternalLink(null);
+      else if (selectedCustomer) setSelectedCustomer(null);
       else if (adjustingAccount) setAdjustingAccount(null);
       else if (showCreateAccount) setShowCreateAccount(false);
       else if (showCreateCustomer) setShowCreateCustomer(false);
       else if (showIssueCard) setShowIssueCard(false);
       else if (showAddStaff) setShowAddStaff(false);
+      else if (showAddExternalLink) setShowAddExternalLink(false);
       else if (editingCardId) setEditingCardId(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedCustomer, adjustingAccount, showCreateAccount, showCreateCustomer, showIssueCard, showAddStaff, editingCardId]);
+  }, [revokingExternalLink, selectedExternalLink, selectedCustomer, adjustingAccount, showCreateAccount, showCreateCustomer, showIssueCard, showAddStaff, showAddExternalLink, editingCardId]);
 
   /* ------------------------------ render ------------------------------ */
 
@@ -1223,6 +1372,11 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   {active && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#fcb900]" aria-hidden />}
                   <item.icon className={`h-4.5 w-4.5 ${active ? "text-white" : "text-[#7ed3f2]"}`} />
                   {item.label}
+                  {item.id === "external-accounts" && externalLinks.length > 0 && (
+                    <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-white/15 px-1.5 text-[10px] font-bold text-white">
+                      {externalLinks.length}
+                    </span>
+                  )}
                   {item.id === "approvals" && pendingCount > 0 && (
                     <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-[#e2711d] px-1.5 text-[10px] font-bold text-white">
                       {pendingCount}
@@ -1353,7 +1507,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
             {/* Mobile section nav */}
             <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-t border-[#eef1f4] px-4 py-2 lg:hidden">
-              {NAV_ITEMS.map((item) => (
+              {NAV_ITEMS.filter((item) => canAccess(item.id)).map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -1363,6 +1517,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   }`}
                 >
                   {item.label}
+                  {item.id === "external-accounts" && externalLinks.length > 0 ? ` (${externalLinks.length})` : ""}
                   {item.id === "approvals" && pendingCount > 0 ? ` (${pendingCount})` : ""}
                 </button>
               ))}
@@ -1405,6 +1560,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 pendingCount={pendingCount}
                 approvals={approvals}
                 audit={audit}
+                isSuperAdmin={isSuperAdmin}
+                externalLinks={externalLinks}
+                onInspectExternal={(ext) => setSelectedExternalLink(ext)}
+                onApproveExternal={approveExternalAccountAdmin}
+                onRevokeExternal={(ext) => {
+                  setRevokingExternalLink(ext);
+                  setRevokeReasonInput(ext.revokeReason ?? "");
+                }}
+                onGoExternal={() => navigate(adminHref("external-accounts"))}
                 onDecide={decideApproval}
                 onGoApprovals={() => navigate(adminHref("approvals"))}
                 onGoAudit={() => navigate(adminHref("audit"))}
@@ -2851,6 +3015,342 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 </div>
               </>
             )}
+
+            {section === "external-accounts" && isSuperAdmin && (
+              <>
+                <SectionHeader
+                  title="Linked External Bank Accounts"
+                  sub={`${filteredExternalLinks.length} of ${externalLinks.length} external ACH account links · Super Admin manual approval, revocation & account inspection`}
+                  action={
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddExternalLink((v) => !v)}
+                        className="rounded-full bg-[#007db6] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                      >
+                        {showAddExternalLink ? "Close form" : "+ Link external account"}
+                      </button>
+                      {(["all", "Active", "Revoked"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setExternalStatusFilter(st)}
+                          className={`rounded-full px-3.5 py-1.5 text-[11px] font-bold transition-colors ${
+                            externalStatusFilter === st
+                              ? "bg-[#001b2c] text-white"
+                              : "bg-white text-[#51606c] ring-1 ring-[#d5dde3] hover:text-[#007db6]"
+                          }`}
+                        >
+                          {st === "all"
+                            ? `All (${externalLinks.length})`
+                            : st === "Active"
+                              ? `Approved (${externalLinks.filter((x) => x.status === "Active").length})`
+                              : `Revoked (${externalLinks.filter((x) => x.status === "Revoked").length})`}
+                        </button>
+                      ))}
+                    </div>
+                  }
+                />
+
+                <div className="mb-6 grid gap-4 sm:grid-cols-3">
+                  <StatCard
+                    label="Total external links"
+                    value={String(externalLinks.length)}
+                    sub="linked customer institutions"
+                    icon={<LandmarkIcon className="h-4.5 w-4.5" />}
+                  />
+                  <StatCard
+                    label="Approved & active"
+                    value={String(externalLinks.filter((x) => x.status === "Active").length)}
+                    sub="enabled for Add Funds & Transfers"
+                    icon={<TransferIcon className="h-4.5 w-4.5" />}
+                  />
+                  <StatCard
+                    label="Revoked links"
+                    value={String(externalLinks.filter((x) => x.status === "Revoked").length)}
+                    sub="blocked from ACH funding & transfers"
+                    icon={<ShieldIcon className="h-4.5 w-4.5" />}
+                  />
+                </div>
+
+                {showAddExternalLink && (
+                  <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-display text-[15px] font-bold text-[#12242f]">
+                          Link &amp; approve external bank account for customer
+                        </h3>
+                        <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                          Accounts added here are immediately approved (`Active`) and available in the customer's Transfers &amp; Settings.
+                        </p>
+                      </div>
+                      <Badge tone="navy">Super Admin</Badge>
+                    </div>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Customer relationship
+                        <select
+                          value={newExternalLink.customerId}
+                          onChange={(e) => {
+                            const cid = e.target.value;
+                            const found = customers.find((c) => c.id === cid);
+                            setNewExternalLink((prev) => ({
+                              ...prev,
+                              customerId: cid,
+                              accountHolder: prev.accountHolder || found?.name || "",
+                            }));
+                          }}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
+                        >
+                          <option value="">
+                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
+                          </option>
+                          {customers.slice(1).map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        External bank / institution
+                        <input
+                          type="text"
+                          value={newExternalLink.bank}
+                          onChange={(e) => setNewExternalLink({ ...newExternalLink, bank: e.target.value })}
+                          placeholder="e.g. JPMorgan Chase Bank"
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
+                        />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Account holder name
+                        <input
+                          type="text"
+                          value={newExternalLink.accountHolder}
+                          onChange={(e) => setNewExternalLink({ ...newExternalLink, accountHolder: e.target.value })}
+                          placeholder={customers[0]?.name || "Jane Farell"}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
+                        />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        9-digit ABA routing number
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={9}
+                          value={newExternalLink.routingNumber}
+                          onChange={(e) =>
+                            setNewExternalLink({
+                              ...newExternalLink,
+                              routingNumber: e.target.value.replace(/\D/g, "").slice(0, 9),
+                            })
+                          }
+                          placeholder="021000021"
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 font-mono text-[13px] focus:border-[#007db6] focus:outline-none"
+                        />
+                      </label>
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Full external account number
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={17}
+                          value={newExternalLink.accountNumber}
+                          onChange={(e) =>
+                            setNewExternalLink({
+                              ...newExternalLink,
+                              accountNumber: e.target.value.replace(/\D/g, "").slice(0, 17),
+                            })
+                          }
+                          placeholder="Enter account number"
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 font-mono text-[13px] focus:border-[#007db6] focus:outline-none"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[11.5px] font-semibold text-[#51606c]">
+                          Account type
+                          <select
+                            value={newExternalLink.accountType}
+                            onChange={(e) =>
+                              setNewExternalLink({
+                                ...newExternalLink,
+                                accountType: e.target.value as "Checking" | "Savings",
+                              })
+                            }
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
+                          >
+                            <option value="Checking">Checking</option>
+                            <option value="Savings">Savings</option>
+                          </select>
+                        </label>
+                        <label className="text-[11.5px] font-semibold text-[#51606c]">
+                          Nickname
+                          <input
+                            type="text"
+                            value={newExternalLink.nickname}
+                            onChange={(e) => setNewExternalLink({ ...newExternalLink, nickname: e.target.value })}
+                            placeholder="Optional"
+                            className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={createExternalAccountAdmin}
+                        className="rounded-full bg-[#007db6] px-5 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                      >
+                        Link &amp; approve account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddExternalLink(false)}
+                        className="rounded-full border border-[#cdd7de] px-5 py-2 text-[11.5px] font-bold text-[#51606c]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                        <th className="px-5 py-3">Institution &amp; Nickname</th>
+                        <th className="px-4 py-3">Customer / Holder</th>
+                        <th className="px-4 py-3">ABA Routing</th>
+                        <th className="px-4 py-3">Account Details</th>
+                        <th className="hidden px-4 py-3 lg:table-cell">Linked / Reviewed</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Super Admin Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0f3f6]">
+                      {filteredExternalLinks.map((ext) => {
+                        const ownerName = ext.customerName || ext.accountHolder || customers[0]?.name || "Account Holder";
+                        const ownerSub = ext.customerEmail || ext.customerId || customers[0]?.email || "Primary relationship";
+                        return (
+                          <tr key={ext.id} className="transition-colors hover:bg-[#f7fbfe]">
+                            <td className="px-5 py-3.5">
+                              <p className="font-bold text-[#12242f]">{ext.bank}</p>
+                              <p className="text-[11px] text-[#7a8894]">
+                                {ext.nickname ? `Nickname: ${ext.nickname} · ` : ""}
+                                ID: <span className="font-mono">{ext.id}</span>
+                              </p>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <p className="font-semibold text-[#12242f]">{ext.accountHolder}</p>
+                              <p className="text-[11px] text-[#7a8894]">
+                                {ownerName !== ext.accountHolder ? `${ownerName} · ` : ""}
+                                {ownerSub}
+                              </p>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5 font-mono text-[12px] font-bold text-[#12242f]">
+                              {ext.routingNumber}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <p className="font-semibold text-[#12242f]">
+                                {ext.accountType} ·{" "}
+                                <span className="font-mono">
+                                  {ext.accountNumber ? ext.accountNumber : `•••• ${ext.last4}`}
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-[#7a8894]">
+                                Ending in •••• {ext.last4}
+                                {ext.accountNumber ? " · Full acct on file" : ""}
+                              </p>
+                            </td>
+                            <td className="hidden px-4 py-3.5 text-[11.5px] text-[#51606c] lg:table-cell">
+                              <p>
+                                {ext.linkedAt
+                                  ? new Date(ext.linkedAt).toLocaleDateString("en-US", {
+                                      month: "short",
+                                      day: "2-digit",
+                                      year: "numeric",
+                                    })
+                                  : "Verified on file"}
+                              </p>
+                              {ext.reviewedBy && (
+                                <p className="text-[10.5px] text-[#7a8894]">By {ext.reviewedBy}</p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              {ext.status === "Active" ? (
+                                <Badge tone="green">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#2fae66]" />
+                                  Approved
+                                </Badge>
+                              ) : (
+                                <div>
+                                  <Badge tone="red">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-[#e05252]" />
+                                    Revoked
+                                  </Badge>
+                                  {ext.revokeReason && (
+                                    <p className="mt-1 max-w-[180px] truncate text-[10.5px] text-[#b3261e]" title={ext.revokeReason}>
+                                      {ext.revokeReason}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedExternalLink(ext)}
+                                  className="rounded-full border border-[#cdd7de] px-3 py-1 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                                >
+                                  Inspect
+                                </button>
+                                {ext.status !== "Active" ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => approveExternalAccountAdmin(ext)}
+                                    className="rounded-full bg-[#e9f7ef] px-3 py-1 text-[10.5px] font-bold text-[#1e7b45] transition-colors hover:bg-[#d8f0e0]"
+                                  >
+                                    Approve
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRevokingExternalLink(ext);
+                                      setRevokeReasonInput(ext.revokeReason ?? "");
+                                    }}
+                                    className="rounded-full bg-[#fdecec] px-3 py-1 text-[10.5px] font-bold text-[#b3261e] transition-colors hover:bg-[#fbdcdc]"
+                                  >
+                                    Revoke
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => deleteExternalAccountAdmin(ext)}
+                                  className="rounded-full border border-[#f0c4c2] px-2.5 py-1 text-[10.5px] font-bold text-[#b3261e] transition-colors hover:bg-[#fdecec]"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredExternalLinks.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-5 py-10 text-center text-[#7a8894]">
+                            {externalLinks.length === 0
+                              ? "No external bank accounts have been linked yet. Customers can link accounts in Settings, or Super Admin can click “+ Link external account” above."
+                              : "No linked external accounts match your current search or filter."}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
             </>
             )}
             </div>
@@ -2925,6 +3425,94 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               ))}
             </dl>
 
+            {isSuperAdmin && (
+              <div className="mt-5 rounded-xl border border-[#e2e7ec] bg-[#f8fafc] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#007db6]">
+                    Linked External Accounts
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCustomer(null);
+                      navigate(adminHref("external-accounts"));
+                    }}
+                    className="text-[11px] font-bold text-[#007db6] hover:underline"
+                  >
+                    Manage all →
+                  </button>
+                </div>
+                {(() => {
+                  const custExternal = externalLinks.filter((ext) => {
+                    if (ext.customerId && ext.customerId === selectedCustomer.id) return true;
+                    if (ext.customerEmail && ext.customerEmail.toLowerCase() === selectedCustomer.email.toLowerCase()) return true;
+                    if (!ext.customerId && customers[0]?.id === selectedCustomer.id) return true;
+                    return ext.accountHolder.toLowerCase() === selectedCustomer.name.toLowerCase();
+                  });
+                  if (custExternal.length === 0) {
+                    return (
+                      <p className="mt-2 text-[12px] text-[#7a8894]">
+                        No linked external bank accounts on file for {selectedCustomer.name}.
+                      </p>
+                    );
+                  }
+                  return (
+                    <ul className="mt-2.5 divide-y divide-[#e6ecf0]">
+                      {custExternal.map((ext) => (
+                        <li key={ext.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12px]">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-[#12242f]">
+                                {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank}
+                              </span>
+                              <Badge tone={ext.status === "Active" ? "green" : "red"}>
+                                {ext.status === "Active" ? "Approved" : "Revoked"}
+                              </Badge>
+                            </div>
+                            <p className="mt-0.5 font-mono text-[11px] text-[#51606c]">
+                              {ext.accountType} · {ext.accountNumber ? ext.accountNumber : `•••• ${ext.last4}`} · ABA {ext.routingNumber}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedCustomer(null);
+                                setSelectedExternalLink(ext);
+                              }}
+                              className="rounded-full border border-[#cdd7de] bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                            >
+                              Details
+                            </button>
+                            {ext.status !== "Active" ? (
+                              <button
+                                type="button"
+                                onClick={() => approveExternalAccountAdmin(ext)}
+                                className="rounded-full bg-[#e9f7ef] px-2.5 py-1 text-[10.5px] font-bold text-[#1e7b45] hover:bg-[#d8f0e0]"
+                              >
+                                Approve
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRevokingExternalLink(ext);
+                                  setRevokeReasonInput(ext.revokeReason ?? "");
+                                }}
+                                className="rounded-full bg-[#fdecec] px-2.5 py-1 text-[10.5px] font-bold text-[#b3261e] hover:bg-[#fbdcdc]"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()}
+              </div>
+            )}
+
             <div className="mt-6 flex gap-2">
               <a
                 href="#/dashboard"
@@ -2955,6 +3543,208 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         </div>
       )}
 
+      {/* External Linked Account detail modal (Super Admin) */}
+      {selectedExternalLink && isSuperAdmin && (
+        <div
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-[#001b2c]/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setSelectedExternalLink(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#007db6]">
+                  Super Admin · External Account Inspection
+                </p>
+                <h3 className="mt-1 font-display text-[18px] font-bold text-[#12242f]">
+                  {selectedExternalLink.bank}
+                </h3>
+                <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                  Link ID: <span className="font-mono">{selectedExternalLink.id}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedExternalLink(null)}
+                aria-label="Close"
+                className="rounded-full p-1.5 text-[#7a8894] transition-colors hover:bg-[#f2f5f8]"
+              >
+                <CloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between rounded-xl border border-[#e2e7ec] bg-[#f8fafc] px-4 py-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                  Current Link Status
+                </p>
+                <p className="mt-0.5 text-[13px] font-bold text-[#12242f]">
+                  {selectedExternalLink.status === "Active"
+                    ? "Approved & Verified (ACH Enabled)"
+                    : "Revoked (ACH Transfers Blocked)"}
+                </p>
+              </div>
+              <Badge tone={selectedExternalLink.status === "Active" ? "green" : "red"}>
+                {selectedExternalLink.status === "Active" ? "Approved" : "Revoked"}
+              </Badge>
+            </div>
+
+            <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3.5 text-[12.5px]">
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Institution</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">{selectedExternalLink.bank}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Nickname</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">{selectedExternalLink.nickname || "None"}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Account Holder</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">{selectedExternalLink.accountHolder}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Account Type</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">{selectedExternalLink.accountType}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">ABA Routing Number</dt>
+                <dd className="mt-0.5 font-mono font-bold text-[#12242f]">{selectedExternalLink.routingNumber}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Account Number</dt>
+                <dd className="mt-0.5 font-mono font-bold text-[#12242f]">
+                  {selectedExternalLink.accountNumber
+                    ? selectedExternalLink.accountNumber
+                    : `•••• ${selectedExternalLink.last4} (masked)`}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Customer Profile</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">
+                  {selectedExternalLink.customerName || customers[0]?.name || selectedExternalLink.accountHolder}
+                  {selectedExternalLink.customerId ? ` (${selectedExternalLink.customerId})` : ""}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Customer Email</dt>
+                <dd className="mt-0.5 truncate font-semibold text-[#12242f]">
+                  {selectedExternalLink.customerEmail || customers[0]?.email || "On file"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Linked Date</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">
+                  {selectedExternalLink.linkedAt
+                    ? new Date(selectedExternalLink.linkedAt).toLocaleString("en-US")
+                    : "Recorded on file"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">Last Reviewed By</dt>
+                <dd className="mt-0.5 font-semibold text-[#12242f]">
+                  {selectedExternalLink.reviewedBy || "Auto-verified on link"}
+                </dd>
+              </div>
+            </dl>
+
+            {selectedExternalLink.status === "Revoked" && selectedExternalLink.revokeReason && (
+              <div className="mt-4 rounded-xl border border-[#f0c4c2] bg-[#fdecec] px-4 py-3 text-[12px] text-[#991b1b]">
+                <strong className="font-bold">Revocation reason:</strong> {selectedExternalLink.revokeReason}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-wrap gap-2">
+              {selectedExternalLink.status !== "Active" ? (
+                <button
+                  type="button"
+                  onClick={() => approveExternalAccountAdmin(selectedExternalLink)}
+                  className="flex-1 rounded-full bg-[#1e7b45] py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#176338]"
+                >
+                  Approve &amp; Activate Link
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRevokingExternalLink(selectedExternalLink);
+                    setRevokeReasonInput(selectedExternalLink.revokeReason ?? "");
+                  }}
+                  className="flex-1 rounded-full bg-[#b3261e] py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#8f1d17]"
+                >
+                  Revoke External Link
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => deleteExternalAccountAdmin(selectedExternalLink)}
+                className="rounded-full border border-[#f0c4c2] px-4 py-2.5 text-[11.5px] font-bold text-[#b3261e] transition-colors hover:bg-[#fdecec]"
+              >
+                Remove
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedExternalLink(null)}
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[11.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Revoke External Account modal */}
+      {revokingExternalLink && isSuperAdmin && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#001b2c]/70 p-4 backdrop-blur-[1px]"
+          onClick={() => setRevokingExternalLink(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#b3261e]">
+              Super Admin · Manual Revocation
+            </p>
+            <h3 className="mt-1 font-display text-[17px] font-bold text-[#12242f]">
+              Revoke {revokingExternalLink.bank} (•••• {revokingExternalLink.last4})?
+            </h3>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-[#51606c]">
+              Revoking this external account immediately disables inbound funding (<strong>Add Funds</strong>) and outbound ACH transfers for{" "}
+              <strong className="text-[#12242f]">{revokingExternalLink.accountHolder}</strong> until re-approved by a Super Admin.
+            </p>
+            <label className="mt-4 block text-[11.5px] font-semibold text-[#3c4c58]">
+              Revocation reason (shown in audit log &amp; customer settings)
+              <input
+                type="text"
+                value={revokeReasonInput}
+                onChange={(e) => setRevokeReasonInput(e.target.value)}
+                placeholder="e.g. Compliance review / ACH return R01"
+                className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
+              />
+            </label>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={confirmRevokeExternalAccountAdmin}
+                className="flex-1 rounded-full bg-[#b3261e] py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#8f1d17]"
+              >
+                Confirm Revoke
+              </button>
+              <button
+                type="button"
+                onClick={() => setRevokingExternalLink(null)}
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[11.5px] font-bold text-[#3c4c58]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <AdminToast toast={toast} />
     </div>
   );
@@ -2969,6 +3759,12 @@ function OverviewSection({
   pendingCount,
   approvals,
   audit,
+  isSuperAdmin,
+  externalLinks,
+  onInspectExternal,
+  onApproveExternal,
+  onRevokeExternal,
+  onGoExternal,
   onDecide,
   onGoApprovals,
   onGoAudit,
@@ -2979,6 +3775,12 @@ function OverviewSection({
   pendingCount: number;
   approvals: PendingBusinessApproval[];
   audit: AuditEntry[];
+  isSuperAdmin: boolean;
+  externalLinks: LinkedExternalAccount[];
+  onInspectExternal: (ext: LinkedExternalAccount) => void;
+  onApproveExternal: (ext: LinkedExternalAccount) => void;
+  onRevokeExternal: (ext: LinkedExternalAccount) => void;
+  onGoExternal: () => void;
   onDecide: (id: string, d: "approved" | "rejected") => void;
   onGoApprovals: () => void;
   onGoAudit: () => void;
@@ -3114,6 +3916,93 @@ function OverviewSection({
           </ul>
         </div>
       </div>
+
+      {isSuperAdmin && (
+        <div className="rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <h3 className="font-display text-[15px] font-bold text-[#12242f]">
+                Linked external bank accounts
+              </h3>
+              <Badge tone="navy">Super Admin</Badge>
+            </div>
+            <button
+              type="button"
+              onClick={onGoExternal}
+              className="text-[11.5px] font-bold text-[#007db6] hover:underline"
+            >
+              Manage all external links ({externalLinks.length}) →
+            </button>
+          </div>
+          {externalLinks.length === 0 ? (
+            <p className="mt-3 text-[12.5px] text-[#7a8894]">
+              No customer external bank accounts are linked right now. Open <strong>External Links</strong> to link an external account or review incoming customer connections.
+            </p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-[#eef1f4] bg-[#f7f9fa] text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">
+                    <th className="px-4 py-2.5">Institution</th>
+                    <th className="px-4 py-2.5">Account Holder</th>
+                    <th className="px-4 py-2.5">ABA Routing</th>
+                    <th className="px-4 py-2.5">Account #</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f0f3f6]">
+                  {externalLinks.slice(0, 6).map((ext) => (
+                    <tr key={ext.id} className="hover:bg-[#f7fbfe]">
+                      <td className="px-4 py-3 font-bold text-[#12242f]">
+                        {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank}
+                      </td>
+                      <td className="px-4 py-3 text-[#3c4c58]">{ext.accountHolder}</td>
+                      <td className="px-4 py-3 font-mono font-bold text-[#12242f]">{ext.routingNumber}</td>
+                      <td className="px-4 py-3 font-mono text-[#12242f]">
+                        {ext.accountType} · {ext.accountNumber ? ext.accountNumber : `•••• ${ext.last4}`}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge tone={ext.status === "Active" ? "green" : "red"}>
+                          {ext.status === "Active" ? "Approved" : "Revoked"}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onInspectExternal(ext)}
+                            className="rounded-full border border-[#cdd7de] px-3 py-1 text-[10.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                          >
+                            Inspect
+                          </button>
+                          {ext.status !== "Active" ? (
+                            <button
+                              type="button"
+                              onClick={() => onApproveExternal(ext)}
+                              className="rounded-full bg-[#e9f7ef] px-3 py-1 text-[10.5px] font-bold text-[#1e7b45] hover:bg-[#d8f0e0]"
+                            >
+                              Approve
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onRevokeExternal(ext)}
+                              className="rounded-full bg-[#fdecec] px-3 py-1 text-[10.5px] font-bold text-[#b3261e] hover:bg-[#fbdcdc]"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

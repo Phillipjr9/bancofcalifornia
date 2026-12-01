@@ -1,13 +1,19 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   formatCurrency,
   type AccountRecord,
   type TransactionItem,
 } from "../../data/dashboardData";
+import {
+  EXTERNAL_ACCOUNTS_KEY,
+  getLinkedExternalAccounts,
+  type LinkedExternalAccount,
+} from "../../lib/externalAccounts";
 import type { DashboardSection } from "../../lib/router";
 import { ArrowRight, CheckCircleIcon } from "../icons";
 import {
   AlertTriangleIcon,
+  LandmarkIcon,
   SendIcon,
   TransferIcon,
   UploadIcon,
@@ -76,6 +82,24 @@ export function OverviewView({
 
   const byId = (id: AccountRecord["id"]) => accounts.find((a) => a.id === id);
   const [railOpen, setRailOpen] = useState(true);
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getLinkedExternalAccounts(),
+  );
+
+  useEffect(() => {
+    const refreshExternal = () => setLinkedExternalAccounts(getLinkedExternalAccounts());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternal();
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshExternal);
+    window.addEventListener("boc-db-hydrated", refreshExternal);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-external-accounts-updated", refreshExternal);
+      window.removeEventListener("boc-db-hydrated", refreshExternal);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
   const [justOpened, setJustOpened] = useState<{
     productName: string;
     section: string;
@@ -331,6 +355,114 @@ export function OverviewView({
               </ul>
             </section>
           ))}
+
+          {/* Linked External Accounts section */}
+          <section className="anim-fade-up overflow-hidden rounded-xl border border-[#e2e7ec] bg-white shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef1f4] px-5 py-3.5 sm:px-6">
+              <div className="flex items-center gap-2.5">
+                <LandmarkIcon className="h-5 w-5 text-[#007db6]" />
+                <h2 className="font-display text-[15px] font-bold text-[#12242f]">
+                  Linked External Institutions
+                </h2>
+                {linkedExternalAccounts.filter((e) => e.status === "Active").length > 0 && (
+                  <span className="rounded-full bg-[#e6f4ea] px-2.5 py-0.5 text-[10.5px] font-bold text-[#16794a]">
+                    {linkedExternalAccounts.filter((e) => e.status === "Active").length} Verified
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectAccount("settings")}
+                className="text-[12px] font-bold text-[#007db6] hover:underline"
+              >
+                + Link External Account
+              </button>
+            </header>
+            {linkedExternalAccounts.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs text-[#5b6770] sm:px-6">
+                <span>
+                  Link an external checking or savings account to add funds or transfer money directly.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectAccount("settings")}
+                  className="rounded-full border border-[#007db6] px-3.5 py-1.5 text-[11px] font-bold text-[#007db6] transition-colors hover:bg-[#007db6] hover:text-white"
+                >
+                  Link Account
+                </button>
+              </div>
+            ) : (
+              <ul className="divide-y divide-[#f0f3f6]">
+                {linkedExternalAccounts.map((ext) => (
+                  <li
+                    key={ext.id}
+                    className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-6"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-[13.5px] font-bold text-[#12242f]">
+                          {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank}
+                        </p>
+                        {ext.status === "Revoked" ? (
+                          <span className="rounded-xs bg-[#fdecec] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#b3261e]">
+                            Revoked
+                          </span>
+                        ) : (
+                          <span className="rounded-xs bg-[#e6f4ea] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#16794a]">
+                            Verified
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                        {ext.accountHolder} · {ext.accountType} •••• {ext.last4} · ABA {ext.routingNumber}
+                      </p>
+                      {ext.status === "Revoked" && (
+                        <p className="mt-0.5 text-[11px] font-semibold text-[#b3261e]">
+                          {ext.revokeReason || "External link revoked by bank operations."}
+                        </p>
+                      )}
+                    </div>
+                    {ext.status === "Active" ? (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenModal({
+                              kind: "transfer",
+                              defaultFrom: `ext:${ext.id}`,
+                            })
+                          }
+                          className="rounded-full bg-[#007db6] px-3.5 py-1.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c]"
+                        >
+                          Add Funds
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenModal({
+                              kind: "transfer",
+                              defaultTo: `ext:${ext.id}`,
+                            })
+                          }
+                          className="rounded-full border border-[#cdd7de] bg-white px-3.5 py-1.5 text-[11.5px] font-bold text-[#12242f] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                        >
+                          Transfer To
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSelectAccount("settings")}
+                        className="rounded-full border border-[#f0c4c2] bg-[#fdecec] px-3.5 py-1.5 text-[11px] font-bold text-[#b3261e]"
+                      >
+                        Manage in Settings
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
 
         {/* Right rail */}

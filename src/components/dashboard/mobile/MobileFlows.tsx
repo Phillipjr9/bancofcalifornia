@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatCurrency, type AccountRecord } from "../../../data/dashboardData";
 import type { TransferPayload } from "../TransferModal";
 import type { AccountId } from "../../../lib/router";
+import {
+  EXTERNAL_ACCOUNTS_KEY,
+  getActiveLinkedExternalAccounts,
+  type LinkedExternalAccount,
+} from "../../../lib/externalAccounts";
 import {
   hasTransferPinForActiveCustomer,
   setInitialTransferPinForActiveCustomer,
@@ -616,29 +621,61 @@ export function PaymentScreen({
 /* 3. NATIVE MOBILE TRANSFERS SCREEN (Matches Payment Detail layout)  */
 /* ------------------------------------------------------------------ */
 
+type MobileTransferChoice = AccountId | `ext:${string}`;
+
+function isMobileExternalChoice(choice: string): choice is `ext:${string}` {
+  return choice.startsWith("ext:");
+}
+
 export function MobileTransferScreen({
   accounts,
   defaultFromId,
   onExecuteTransfer,
+  onOpenSettings,
   onClose,
 }: {
   accounts: AccountRecord[];
   defaultFromId?: AccountId;
   onExecuteTransfer: (p: TransferPayload) => void;
+  onOpenSettings?: () => void;
   onClose: () => void;
 }) {
   const transferable = accounts.filter((a) => a.kind === "deposit" && a.id !== "cd");
-  const resolvedDefaultFrom =
+  const [linkedExternalAccounts, setLinkedExternalAccounts] = useState<LinkedExternalAccount[]>(() =>
+    getActiveLinkedExternalAccounts(),
+  );
+
+  useEffect(() => {
+    const refreshExternalAccounts = () => {
+      setLinkedExternalAccounts(getActiveLinkedExternalAccounts());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === EXTERNAL_ACCOUNTS_KEY) refreshExternalAccounts();
+    };
+    window.addEventListener("boc-external-accounts-updated", refreshExternalAccounts);
+    window.addEventListener("boc-db-hydrated", refreshExternalAccounts);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("boc-external-accounts-updated", refreshExternalAccounts);
+      window.removeEventListener("boc-db-hydrated", refreshExternalAccounts);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const resolvedDefaultFrom: MobileTransferChoice =
     defaultFromId && transferable.some((a) => a.id === defaultFromId)
       ? defaultFromId
       : transferable[0]?.id ?? "checking";
-  const [fromId, setFromId] = useState<AccountId>(resolvedDefaultFrom);
-  const [toId, setToId] = useState<AccountId>(
-    transferable.find((a) => a.id !== resolvedDefaultFrom)?.id ?? resolvedDefaultFrom,
-  );
+
+  const resolvedDefaultTo: MobileTransferChoice =
+    transferable.find((a) => a.id !== resolvedDefaultFrom)?.id ??
+    (linkedExternalAccounts[0] ? `ext:${linkedExternalAccounts[0].id}` : resolvedDefaultFrom);
+
+  const [fromChoice, setFromChoice] = useState<MobileTransferChoice>(resolvedDefaultFrom);
+  const [toChoice, setToChoice] = useState<MobileTransferChoice>(resolvedDefaultTo);
   const [sendOn, setSendOn] = useState(new Date().toLocaleDateString("en-US"));
   const [amount, setAmount] = useState("");
-  const [memo, setMemo] = useState("Internal transfer");
+  const [memo, setMemo] = useState("");
   const [frequency, setFrequency] = useState("One Time");
   const [done, setDone] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -651,10 +688,30 @@ export function MobileTransferScreen({
   const [pinLoading, setPinLoading] = useState(false);
   const [pinError, setPinError] = useState("");
 
-  const fromAcc = accounts.find((a) => a.id === fromId) ?? transferable[0];
-  const toAcc = accounts.find((a) => a.id === toId) ?? transferable[1];
+  const resolveEndpoint = (choice: MobileTransferChoice):
+    | { kind: "internal"; account: AccountRecord }
+    | { kind: "external"; account: LinkedExternalAccount }
+    | null => {
+    if (isMobileExternalChoice(choice)) {
+      const extId = choice.slice(4);
+      const ext = linkedExternalAccounts.find((item) => item.id === extId);
+      return ext ? { kind: "external", account: ext } : null;
+    }
+    const acc = accounts.find((a) => a.id === choice);
+    return acc ? { kind: "internal", account: acc } : null;
+  };
 
-  if (transferable.length < 2 || !fromAcc || !toAcc) {
+  const totalEndpoints = transferable.length + linkedExternalAccounts.length;
+  const fromEndpoint = resolveEndpoint(fromChoice) ?? (transferable[0] ? { kind: "internal" as const, account: transferable[0] } : null);
+  const toEndpoint =
+    resolveEndpoint(toChoice) ??
+    (transferable[1]
+      ? { kind: "internal" as const, account: transferable[1] }
+      : linkedExternalAccounts[0]
+        ? { kind: "external" as const, account: linkedExternalAccounts[0] }
+        : fromEndpoint);
+
+  if (transferable.length === 0 || totalEndpoints < 2 || !fromEndpoint || !toEndpoint) {
     return (
       <div className="boc-pop">
         <div className="flex items-center justify-between bg-[#164b66] px-4 py-3 text-white">
@@ -666,14 +723,23 @@ export function MobileTransferScreen({
         </div>
         <div className="px-4 py-10 text-center">
           <div className="mx-auto max-w-xs rounded-[14px] bg-white p-6 shadow-sm ring-1 ring-[#12242f]/8">
-            <p className="text-[14px] font-bold text-[#12242f]">Internal transfers need 2 accounts</p>
+            <p className="text-[14px] font-bold text-[#12242f]">Transfers need at least 2 accounts</p>
             <p className="mt-2 text-[13px] leading-relaxed text-[#4f6472]">
-              You currently have {transferable.length} eligible deposit account{transferable.length === 1 ? "" : "s"}. Add another deposit account to transfer funds between accounts.
+              You currently have {transferable.length} eligible Banc deposit account{transferable.length === 1 ? "" : "s"} and {linkedExternalAccounts.length} linked external account{linkedExternalAccounts.length === 1 ? "" : "s"}. Link an external bank account in Settings or add another deposit account to transfer funds.
             </p>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="mt-4 w-full rounded-[10px] bg-[#007db6] py-2.5 text-[14px] font-semibold text-white"
+              >
+                Link External Account
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="mt-5 w-full rounded-[10px] bg-[#195876] py-2.5 text-[14px] font-semibold text-white"
+              className="mt-2.5 w-full rounded-[10px] border border-[#c9d4dc] bg-white py-2.5 text-[14px] font-semibold text-[#12242f]"
             >
               Back to Accounts
             </button>
@@ -683,18 +749,57 @@ export function MobileTransferScreen({
     );
   }
 
+  const endpointShortLabel = (
+    ep: { kind: "internal"; account: AccountRecord } | { kind: "external"; account: LinkedExternalAccount },
+  ) =>
+    ep.kind === "internal"
+      ? ep.account.shortName
+      : ep.account.nickname
+        ? `${ep.account.nickname} · ${ep.account.bank}`
+        : ep.account.bank;
+
+  const endpointDetailLabel = (
+    ep: { kind: "internal"; account: AccountRecord } | { kind: "external"; account: LinkedExternalAccount },
+  ) =>
+    ep.kind === "internal"
+      ? `${ep.account.shortName} (${ep.account.mask})`
+      : `${ep.account.bank} (${ep.account.accountType} •••• ${ep.account.last4})`;
+
   const parsed = Number.parseFloat(amount);
+  const bothExternal = fromEndpoint.kind === "external" && toEndpoint.kind === "external";
+  const exceedsBalance =
+    fromEndpoint.kind === "internal" && !Number.isNaN(parsed) && parsed > fromEndpoint.account.available;
   const ready =
-    fromAcc.id !== toAcc.id && !Number.isNaN(parsed) && parsed > 0 && parsed <= fromAcc.available;
+    fromChoice !== toChoice &&
+    !bothExternal &&
+    !Number.isNaN(parsed) &&
+    parsed > 0 &&
+    !exceedsBalance;
 
   const submit = () => {
     if (!ready) return;
+    const fromPayloadId: AccountId | "external" =
+      fromEndpoint.kind === "internal" ? fromEndpoint.account.id : "external";
+    const toPayloadId: AccountId | "external" =
+      toEndpoint.kind === "internal" ? toEndpoint.account.id : "external";
+
+    let merchantLabel = `Transfer ${endpointShortLabel(fromEndpoint)} → ${endpointShortLabel(toEndpoint)}`;
+    let defaultMemo = `Mobile transfer (${frequency})`;
+
+    if (fromEndpoint.kind === "internal" && toEndpoint.kind === "external") {
+      merchantLabel = `External Transfer Out — ${fromEndpoint.account.shortName} → ${toEndpoint.account.bank}`;
+      defaultMemo = `Linked external transfer to ${toEndpoint.account.bank} ••••${toEndpoint.account.last4}`;
+    } else if (fromEndpoint.kind === "external" && toEndpoint.kind === "internal") {
+      merchantLabel = `External Transfer In — ${fromEndpoint.account.bank} → ${toEndpoint.account.shortName}`;
+      defaultMemo = `Linked external transfer from ${fromEndpoint.account.bank} ••••${fromEndpoint.account.last4}`;
+    }
+
     onExecuteTransfer({
-      fromId: fromAcc.id,
-      toId: toAcc.id,
+      fromId: fromPayloadId,
+      toId: toPayloadId,
       amount: parsed,
-      memo: memo.trim() || `Mobile transfer (${frequency})`,
-      merchantLabel: `Transfer ${fromAcc.shortName} → ${toAcc.shortName}`,
+      memo: memo.trim() || defaultMemo,
+      merchantLabel,
       method: "Transfer",
     });
     setDone(true);
@@ -809,16 +914,24 @@ export function MobileTransferScreen({
         <ConfirmSheet
           title="Confirm transfer"
           rows={[
-            ["From", `${fromAcc.shortName} (${fromAcc.mask})`],
-            ["To", `${toAcc.shortName} (${toAcc.mask})`],
+            ["From", endpointDetailLabel(fromEndpoint)],
+            ["To", endpointDetailLabel(toEndpoint)],
             ["Date", sendOn],
             ["Amount", formatCurrency(parsed || 0)],
             ["Frequency", frequency],
             ["Memo", memo.trim() || "—"],
           ]}
-          confirmLabel={`Confirm Transfer · ${formatCurrency(parsed || 0)}`}
+          confirmLabel={
+            fromEndpoint.kind === "external"
+              ? `Confirm Transfer · ${formatCurrency(parsed || 0)}`
+              : `Continue to PIN · ${formatCurrency(parsed || 0)}`
+          }
           onConfirm={() => {
             setConfirming(false);
+            if (fromEndpoint.kind === "external") {
+              runAuthorizedTransfer();
+              return;
+            }
             beginPinAuthorization();
           }}
           onBack={() => setConfirming(false)}
@@ -972,9 +1085,9 @@ export function MobileTransferScreen({
           <TransactionProcessingState
             kind="transfer"
             title="Transferring funds…"
-            subtitle={`${fromAcc.shortName} → ${toAcc.shortName}`}
-            fromLabel={fromAcc.shortName}
-            toLabel={toAcc.shortName}
+            subtitle={`${endpointShortLabel(fromEndpoint)} → ${endpointShortLabel(toEndpoint)}`}
+            fromLabel={endpointShortLabel(fromEndpoint)}
+            toLabel={endpointShortLabel(toEndpoint)}
             amountLabel={formatCurrency(parsed || 0)}
           />
         </div>
@@ -984,8 +1097,8 @@ export function MobileTransferScreen({
           <h2 className="mt-5 text-[18px] font-bold text-[#12242f]">Transfer Completed</h2>
           <p className="mx-auto mt-2 max-w-xs text-[13.5px] text-[#5b6770]">
             {formatCurrency(parsed)} transferred from{" "}
-            <strong className="text-[#12242f]">{fromAcc.shortName}</strong> to{" "}
-            <strong className="text-[#12242f]">{toAcc.shortName}</strong>.
+            <strong className="text-[#12242f]">{endpointDetailLabel(fromEndpoint)}</strong> to{" "}
+            <strong className="text-[#12242f]">{endpointDetailLabel(toEndpoint)}</strong>.
           </p>
           <button
             type="button"
@@ -1002,18 +1115,31 @@ export function MobileTransferScreen({
             <Row label="Transfer From">
               <div className="text-right">
                 <select
-                  value={fromId}
-                  onChange={(e) => setFromId(e.target.value as AccountId)}
-                  className="appearance-none bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
+                  value={fromChoice}
+                  onChange={(e) => setFromChoice(e.target.value as MobileTransferChoice)}
+                  className="max-w-[210px] appearance-none truncate bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
                 >
-                  {transferable.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.shortName} ({a.mask})
-                    </option>
-                  ))}
+                  <optgroup label="Banc Accounts">
+                    {transferable.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.shortName} ({a.mask})
+                      </option>
+                    ))}
+                  </optgroup>
+                  {linkedExternalAccounts.length > 0 && (
+                    <optgroup label="Linked External Accounts">
+                      {linkedExternalAccounts.map((ext) => (
+                        <option key={`m-from-${ext.id}`} value={`ext:${ext.id}`}>
+                          {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank} ({ext.accountType} •••• {ext.last4})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 <p className="text-[11.5px] text-[#8a97a1]">
-                  Avail: {formatCurrency(fromAcc.available)}
+                  {fromEndpoint.kind === "internal"
+                    ? `Avail: ${formatCurrency(fromEndpoint.account.available)}`
+                    : `Verified External · ABA ${fromEndpoint.account.routingNumber}`}
                 </p>
               </div>
             </Row>
@@ -1021,18 +1147,31 @@ export function MobileTransferScreen({
             <Row label="Transfer To">
               <div className="text-right">
                 <select
-                  value={toId}
-                  onChange={(e) => setToId(e.target.value as AccountId)}
-                  className="appearance-none bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
+                  value={toChoice}
+                  onChange={(e) => setToChoice(e.target.value as MobileTransferChoice)}
+                  className="max-w-[210px] appearance-none truncate bg-transparent text-right text-[14px] font-semibold uppercase text-[#5b6770] outline-none"
                 >
-                  {transferable.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.shortName} ({a.mask})
-                    </option>
-                  ))}
+                  <optgroup label="Banc Accounts">
+                    {transferable.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.shortName} ({a.mask})
+                      </option>
+                    ))}
+                  </optgroup>
+                  {linkedExternalAccounts.length > 0 && (
+                    <optgroup label="Linked External Accounts">
+                      {linkedExternalAccounts.map((ext) => (
+                        <option key={`m-to-${ext.id}`} value={`ext:${ext.id}`}>
+                          {ext.nickname ? `${ext.nickname} · ${ext.bank}` : ext.bank} ({ext.accountType} •••• {ext.last4})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 <p className="text-[11.5px] text-[#8a97a1]">
-                  Avail: {formatCurrency(toAcc.available)}
+                  {toEndpoint.kind === "internal"
+                    ? `Avail: ${formatCurrency(toEndpoint.account.available)}`
+                    : `Verified External · ABA ${toEndpoint.account.routingNumber}`}
                 </p>
               </div>
             </Row>
@@ -1052,7 +1191,8 @@ export function MobileTransferScreen({
                   inputMode="decimal"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))}
-                  className="w-20 bg-transparent text-right text-[15px] tabular-nums text-[#5b6770] outline-none"
+                  placeholder="0.00"
+                  className="w-24 bg-transparent text-right text-[15px] tabular-nums text-[#5b6770] outline-none"
                 />
               </span>
             </Row>
@@ -1061,6 +1201,7 @@ export function MobileTransferScreen({
               <input
                 value={memo}
                 onChange={(e) => setMemo(e.target.value)}
+                placeholder="Optional note"
                 className="w-40 bg-transparent text-right text-[14.5px] text-[#5b6770] outline-none"
               />
             </Row>
@@ -1090,11 +1231,30 @@ export function MobileTransferScreen({
             <p className="mt-2.5 text-center text-[11px] text-[#7a8894]">
               You'll review and confirm on the next step.
             </p>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="mt-3 block w-full text-center text-[12px] font-bold text-[#007db6]"
+              >
+                + Link or manage external bank accounts
+              </button>
+            )}
           </div>
           <div className="min-h-[160px] bg-[#f4f5f7] px-4 pt-3">
-            {fromId === toId && (
+            {fromChoice === toChoice && (
               <p className="text-[12.5px] font-semibold text-[#b3261e]">
                 Please select two different accounts for your transfer.
+              </p>
+            )}
+            {bothExternal && fromChoice !== toChoice && (
+              <p className="text-[12.5px] font-semibold text-[#b3261e]">
+                Choose at least one Banc of California account for this transfer.
+              </p>
+            )}
+            {exceedsBalance && fromEndpoint.kind === "internal" && (
+              <p className="text-[12.5px] font-semibold text-[#b3261e]">
+                Amount exceeds available balance in {fromEndpoint.account.shortName} ({formatCurrency(fromEndpoint.account.available)}).
               </p>
             )}
           </div>
