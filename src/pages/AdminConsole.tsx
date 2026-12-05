@@ -205,6 +205,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [staff, setStaff] = useState(() => readDemoState("staff-v2", ADMIN_STAFF));
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
+  const [customerPassword, setCustomerPassword] = useState("");
+  const [confirmCustomerPassword, setConfirmCustomerPassword] = useState("");
+  const [customerPasswordError, setCustomerPasswordError] = useState("");
   const [segmentFilter, setSegmentFilter] = useState<"All" | "Personal" | "Business" | "Private">("All");
   const [accountKindFilter, setAccountKindFilter] = useState<"all" | "deposit" | "credit" | "loan">("all");
   const [auditSeverityFilter, setAuditSeverityFilter] = useState<"all" | AuditEntry["severity"]>("all");
@@ -321,6 +324,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     return perms.includes(sec);
   };
 
+  useEffect(() => {
+    setCustomerPassword("");
+    setConfirmCustomerPassword("");
+    setCustomerPasswordError("");
+  }, [selectedCustomer?.id]);
+
   const pendingCount =
     approvals.filter((a) => a.status === "pending").length +
     exceptions.filter((e) => e.decision === "pending").length;
@@ -378,6 +387,30 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         ? `Check #${item.checkNumber} authorized for payment.`
         : `Check #${item.checkNumber} marked return — funds protected.`,
     );
+  };
+
+  const changeCustomerPassword = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!adminAuthed || !isSuperAdmin || !selectedCustomer) return;
+    if (customerPassword.length < 8) {
+      setCustomerPasswordError("Password must be at least 8 characters.");
+      return;
+    }
+    if (customerPassword !== confirmCustomerPassword) {
+      setCustomerPasswordError("Passwords do not match.");
+      return;
+    }
+    const customer = customers.find((c) => c.id === selectedCustomer.id);
+    if (!customer) {
+      setCustomerPasswordError("Customer not found. Close and reopen the customer details.");
+      return;
+    }
+    setCustomers((prev) => prev.map((c) => c.id === customer.id ? { ...c, password: customerPassword } : c));
+    setCustomerPassword("");
+    setConfirmCustomerPassword("");
+    setCustomerPasswordError("");
+    pushAudit("Customer password changed", `${customer.name} (${customer.id}) password changed by an administrator.`, "warning");
+    notify(`Password updated for ${customer.name}.`);
   };
 
   const toggleCustomerStatus = (id: string) => {
@@ -3562,7 +3595,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
           onClick={() => setSelectedCustomer(null)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
@@ -3691,6 +3724,25 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   );
                 })()}
               </div>
+            )}
+
+            {isSuperAdmin && (
+              <form onSubmit={changeCustomerPassword} className="mt-5 rounded-xl border border-[#e2e7ec] bg-[#f8fafc] p-4">
+                <h4 className="text-sm font-bold text-[#12242f]">Change customer password</h4>
+                <p className="mt-1 text-xs text-[#647580]">Set a new password of at least 8 characters for this customer.</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="text-xs font-semibold text-[#3c4c58]">
+                    New password
+                    <input type="password" autoComplete="new-password" value={customerPassword} onChange={(e) => setCustomerPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-semibold text-[#3c4c58]">
+                    Confirm password
+                    <input type="password" autoComplete="new-password" value={confirmCustomerPassword} onChange={(e) => setConfirmCustomerPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-sm" />
+                  </label>
+                </div>
+                {customerPasswordError && <p role="alert" className="mt-2 text-xs text-[#b3261e]">{customerPasswordError}</p>}
+                <button type="submit" className="mt-3 rounded-full bg-[#001b2c] px-4 py-2 text-xs font-bold text-white hover:bg-[#007db6]">Update password</button>
+              </form>
             )}
 
             <div className="mt-6 flex gap-2">
