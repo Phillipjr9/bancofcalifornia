@@ -1,4 +1,4 @@
-import { resolveActiveCustomer } from "./activeCustomer";
+import { customerIdentityTokens, resolveActiveCustomer } from "./activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 export type LinkedExternalAccountStatus = "Active" | "Pending Verification" | "Revoked";
@@ -92,21 +92,25 @@ function isOwnedByActiveCustomer(
   account: LinkedExternalAccount,
   owner: { id?: string; name?: string; email?: string; username?: string },
 ): boolean {
-  if (owner.id && account.customerId) {
-    if (same(owner.id, account.customerId)) return true;
-  }
-  if (owner.email && account.customerEmail) {
-    if (same(owner.email, account.customerEmail)) return true;
-  }
-  if (owner.email) {
-    const upper = owner.email.toUpperCase();
-    if (account.customerId?.toUpperCase() === `EMAIL:${upper}`) return true;
-  }
-  // Legacy links saved before ownership tagging existed: match on holder name.
+  // One identity token set covers id, email, username, email local part, and name so a
+  // link cannot be lost when the session resolves the customer in a different form.
+  const ownerTokens = new Set(customerIdentityTokens(owner));
+  const linkTokens = [
+    account.customerId?.replace(/^email:/i, ""),
+    account.customerEmail,
+    account.customerUsername,
+    account.customerName,
+    account.accountHolder,
+  ]
+    .filter((token): token is string => Boolean(token))
+    .map((token) => token.trim().toLowerCase());
+  if (linkTokens.some((token) => ownerTokens.has(token))) return true;
+
+  // Pre-ownership links (and the holder name typed on the form) can differ from the
+  // signed-in profile name, so fall back to the stored entity name.
   if (!account.customerId && !account.customerEmail && !account.customerUsername) {
-    return same(owner.name, account.accountHolder) || (owner.name ? same(owner.name, account.customerName) : false);
+    return same(owner.name, account.accountHolder) || same(owner.name, account.customerName);
   }
-  if (owner.name && !account.customerId && same(owner.name, account.customerName)) return true;
   return false;
 }
 

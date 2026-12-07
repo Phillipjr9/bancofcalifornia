@@ -274,7 +274,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [selectedNewAccountKeys, setSelectedNewAccountKeys] = useState<string[]>(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
 
   const [showIssueCard, setShowIssueCard] = useState(false);
-  const [newCard, setNewCard] = useState({ holder: "", role: "", monthlyLimit: "5000" });
+  const [newCard, setNewCard] = useState({ holder: "", role: "", monthlyLimit: "5000", customerId: "" });
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [editingCardLimit, setEditingCardLimit] = useState("");
 
@@ -1035,6 +1035,11 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter holder name, role, and a cap of at least $500.");
       return;
     }
+    const matchedCust = customers.find((c) => c.id === newCard.customerId) ?? customers[0];
+    if (!matchedCust) {
+      notify("Create a customer profile first — an employee card must belong to a customer.");
+      return;
+    }
     const last4 = String(Math.floor(1000 + Math.random() * 9000));
     const card: EmployeeCard = {
       id: `ec-${Date.now()}`,
@@ -1044,11 +1049,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       monthlyLimit: limit,
       monthSpend: 0,
       frozen: false,
+      // Without an owner tag the card is filtered out of every customer's dashboard.
+      customerId: matchedCust.id,
     };
     setCards((prev) => [card, ...prev]);
-    pushAudit("Employee card issued", `${card.holder} (${card.role}) issued BancEdge® card •••• ${last4} with ${formatCurrency(limit)} monthly cap.`);
-    notify(`Issued card •••• ${last4} for ${card.holder}.`);
-    setNewCard({ holder: "", role: "", monthlyLimit: "5000" });
+    pushAudit("Employee card issued", `${card.holder} (${card.role}) issued BancEdge® card •••• ${last4} with ${formatCurrency(limit)} monthly cap for ${matchedCust.name} (${matchedCust.id}).`);
+    notify(`Issued card •••• ${last4} for ${card.holder} · ${matchedCust.name}.`);
+    setNewCard({ holder: "", role: "", monthlyLimit: "5000", customerId: "" });
     setShowIssueCard(false);
   };
 
@@ -2236,7 +2243,34 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 {showIssueCard && (
                   <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                     <h3 className="font-display text-[15px] font-bold text-[#12242f]">Issue employee card</h3>
-                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Customer relationship
+                        <select
+                          value={newCard.customerId}
+                          onChange={(e) => {
+                            const cid = e.target.value;
+                            const found = customers.find((c) => c.id === cid);
+                            setNewCard((prev) => ({
+                              ...prev,
+                              customerId: cid,
+                              holder: prev.holder || found?.name || "",
+                            }));
+                          }}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]"
+                        >
+                          <option value="">
+                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
+                          </option>
+                          {customers.slice(1).map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
                       <label className="text-[11.5px] font-semibold text-[#51606c]">
                         Cardholder name
                         <input

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { resolveActiveCustomer } from "../../lib/activeCustomer";
+import { customerIdentityTokens, resolveActiveCustomer } from "../../lib/activeCustomer";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
@@ -29,17 +29,39 @@ const DEFAULT_WELCOME_MESSAGE: SecureMessage = {
   body: "Welcome to Banc of California Secure Messaging. All account balances, external transfers, and ledger history are synced across your devices.",
 };
 
+function nameMatchesActiveCustomer(name?: string): boolean {
+  const activeName = resolveActiveCustomer().name?.trim().toLowerCase();
+  return Boolean(activeName && activeName !== "account holder" && name && name.trim().toLowerCase() === activeName);
+}
+
+function messageBelongsToActiveCustomer(
+  message: SecureMessage,
+  ownerTokens: Set<string>,
+  matchByName: boolean,
+): boolean {
+  // Untagged legacy messages have no owner: only surface them to the author, so one
+  // customer's servicing thread never appears in another inbox.
+  if (!message.customerId) {
+    if (!message.customerName) return true;
+    return matchByName || nameMatchesActiveCustomer(message.customerName);
+  }
+  const messageTokens = [message.customerId.replace(/^email:/i, "")]
+    .filter((token) => Boolean(token))
+    .map((token) => token.trim().toLowerCase());
+  if (messageTokens.some((token) => ownerTokens.has(token))) return true;
+  // Sessions resolved by display name only (legacy session objects) have no strong
+  // token to compare, so fall back to the name on the thread.
+  return matchByName && nameMatchesActiveCustomer(message.customerName);
+}
+
 export function loadSecureMessages(options?: { all?: boolean }): SecureMessage[] {
   const cached = getCachedStateValue<SecureMessage[]>(SECURE_MESSAGES_KEY, []);
   const list = Array.isArray(cached) ? cached : [];
   if (options?.all) {
     return list;
   }
-  const active = resolveActiveCustomer();
-  const filtered = list.filter((m) => {
-    if (!m.customerId) return true;
-    return Boolean(active.id && m.customerId === active.id);
-  });
+  const ownerTokens = new Set(customerIdentityTokens(resolveActiveCustomer(), { includeName: false }));
+  const filtered = list.filter((m) => messageBelongsToActiveCustomer(m, ownerTokens, ownerTokens.size === 0));
   return filtered.length > 0 ? filtered : [DEFAULT_WELCOME_MESSAGE];
 }
 
@@ -98,7 +120,9 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
       author: active.name || "You",
       time: `Today · ${stamp}`,
       body: text,
-      customerId: active.id,
+      // Fall back to the email key when the directory has not resolved an id yet,
+      // otherwise the message is untagged and filtered out of the sender's inbox.
+      customerId: active.id ?? (active.email ? `email:${active.email.toLowerCase()}` : undefined),
       customerName: active.name,
     };
     const existingAll = loadSecureMessages({ all: true });
@@ -116,7 +140,7 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
         author: "Banc Support Team",
         time: `Today · ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
         body: "Thank you — your encrypted message has been logged with Client Services and synced to your servicing record.",
-        customerId: active.id,
+        customerId: active.id ?? (active.email ? `email:${active.email.toLowerCase()}` : undefined),
         customerName: active.name,
       };
       persistAllMessages([...latestAll, autoReply]);

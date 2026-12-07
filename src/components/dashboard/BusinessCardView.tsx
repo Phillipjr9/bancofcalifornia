@@ -6,7 +6,7 @@ import {
   type EmployeeCard,
   type TransactionItem,
 } from "../../data/dashboardData";
-import { parseLedgerTimestamp, resolveActiveCustomer } from "../../lib/activeCustomer";
+import { customerIdentityTokens, parseLedgerTimestamp, resolveActiveCustomer } from "../../lib/activeCustomer";
 import { getCachedStateValue, hasHydrationAttempted, setCachedStateValue, syncKeyToDatabase } from "../../lib/dbSync";
 import { navigate } from "../../lib/router";
 import { CheckCircleIcon, LockKeyIcon } from "../icons";
@@ -29,9 +29,14 @@ export function BusinessCardView({
 }) {
   const generatedEmployeeCards = useMemo<EmployeeCard[]>(() => {
     const active = resolveActiveCustomer();
+    const ownerTokens = new Set(customerIdentityTokens(active, { includeName: false }));
     const adminCards = getCachedStateValue<EmployeeCard[]>("banc-admin:cards-v2", []);
+    // Match on any identity form (id, email, username) so a card issued to this
+    // customer is never hidden just because the session resolved a different shape.
     const customerAdminCards = Array.isArray(adminCards)
-      ? adminCards.filter((c) => !c.customerId || c.customerId === active.id)
+      ? adminCards.filter(
+          (c) => !c.customerId || ownerTokens.has(c.customerId.trim().toLowerCase()),
+        )
       : [];
     if (customerAdminCards.length > 0) {
       return customerAdminCards;

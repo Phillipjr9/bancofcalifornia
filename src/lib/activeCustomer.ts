@@ -106,6 +106,43 @@ export function resolveActiveCustomer(): ActiveCustomerIdentity {
  * Checks whether an account belongs to the active customer.
  * Ensures multi-customer setups only surface accounts created for the signed-in customer.
  */
+/**
+ * Emails / usernames / names that count as the same person across session objects,
+ * directory records, and ownership tags. Used by every per-customer store so a link,
+ * message, or PIN created under one identity form is still found under another.
+ */
+export function customerIdentityTokens(
+  identity: { id?: string; email?: string; username?: string; name?: string },
+  options?: { includeName?: boolean },
+): string[] {
+  const tokens = new Set<string>();
+  const add = (value?: string) => {
+    const trimmed = value?.trim().toLowerCase();
+    if (trimmed && trimmed !== "account holder") tokens.add(trimmed);
+  };
+  add(identity.id);
+  add(identity.email);
+  add(identity.username);
+  // Sign-in usernames are the local part of the email (see SignIn / OpenAccount)
+  add(identity.email?.trim().split("@")[0]);
+  // Display names are not unique, so secrets never match on them.
+  if (options?.includeName !== false) add(identity.name);
+  return Array.from(tokens);
+}
+
+/**
+ * True when two identity forms describe the same customer — shared id, email,
+ * username, email local part, or display name.
+ */
+export function identitiesMatch(
+  a: { id?: string; email?: string; username?: string; name?: string },
+  b: { id?: string; email?: string; username?: string; name?: string },
+): boolean {
+  const left = new Set(customerIdentityTokens(a));
+  if (left.size === 0) return false;
+  return customerIdentityTokens(b).some((token) => left.has(token));
+}
+
 export function accountBelongsToCustomer(
   account: Pick<AccountRecord, "customerId" | "ownerEmail" | "entityName" | "subtitle">,
   customer: ActiveCustomerIdentity,

@@ -1,9 +1,10 @@
-import { resolveActiveCustomer } from "./activeCustomer";
+import { customerIdentityTokens, resolveActiveCustomer } from "./activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 type ActiveCustomer = {
   id?: string;
   email?: string;
+  username?: string;
   name?: string;
 };
 
@@ -22,8 +23,46 @@ function readActiveCustomer(): ActiveCustomer {
 function customerKey(customer: ActiveCustomer): string {
   if (customer.id?.trim()) return `id:${customer.id.trim().toLowerCase()}`;
   if (customer.email?.trim()) return `email:${customer.email.trim().toLowerCase()}`;
+  if (customer.username?.trim()) return `username:${customer.username.trim().toLowerCase()}`;
   if (customer.name?.trim()) return `name:${customer.name.trim().toLowerCase()}`;
   return "guest:default";
+}
+
+/**
+ * Finds the PIN entry for the active customer across every key form. A PIN created
+ * before the directory resolved an id is stored under a name/email key; without this
+ * lookup the customer is asked to create a new PIN every time the session shape changes.
+ */
+function findPinEntry(store: TransferPinStore, customer: ActiveCustomer): { key: string; pin: string } | null {
+  const direct = customerKey(customer);
+  if (store[direct]) return { key: direct, pin: store[direct] };
+
+  // Never let a strong key (id / email / username) be claimed through a display name —
+  // two customers can share one. Only legacy `name:` entries may match on the name,
+  // and they are re-keyed onto the canonical key as soon as they are read.
+  const tokens = new Set(customerIdentityTokens(customer, { includeName: false }));
+  const legacyName = customer.name?.trim().toLowerCase();
+  let nameMatch: { key: string; pin: string } | null = null;
+  for (const [key, pin] of Object.entries(store)) {
+    if (!pin || key === "guest:default") continue;
+    const value = key.slice(key.indexOf(":") + 1).trim().toLowerCase();
+    if (value && tokens.has(value)) return { key, pin };
+    if (!nameMatch && key.startsWith("name:") && legacyName && legacyName !== "account holder" && value === legacyName) {
+      nameMatch = { key, pin };
+    }
+  }
+  return nameMatch;
+}
+
+/** Re-keys a legacy PIN entry onto the customer's canonical key (id, then email). */
+function migratePinEntry(store: TransferPinStore, customer: ActiveCustomer): TransferPinStore {
+  const found = findPinEntry(store, customer);
+  if (!found) return store;
+  const canonical = customerKey(customer);
+  if (found.key === canonical || canonical === "guest:default") return store;
+  const next = { ...store, [canonical]: found.pin };
+  delete next[found.key];
+  return next;
 }
 
 function readStore(): TransferPinStore {
@@ -38,9 +77,13 @@ function writeStore(store: TransferPinStore): void {
 
 export function getTransferPinForActiveCustomer(): string | null {
   const active = readActiveCustomer();
-  const key = customerKey(active);
   const store = readStore();
-  return store[key] ?? null;
+  const found = findPinEntry(store, active);
+  if (!found) return null;
+  if (customerKey(active) !== found.key && customerKey(active) !== "guest:default") {
+    writeStore(migratePinEntry(store, active));
+  }
+  return found.pin;
 }
 
 export function hasTransferPinForActiveCustomer(): boolean {
@@ -69,7 +112,7 @@ export function setInitialTransferPinForActiveCustomer(nextPin: string): {
   try {
     const active = readActiveCustomer();
     const key = customerKey(active);
-    const store = readStore();
+    const store = migratePinEntry(readStore(), active);
     store[key] = normalizedNext;
     writeStore(store);
     return { ok: true };
@@ -101,7 +144,7 @@ export function updateTransferPinForActiveCustomer(currentPin: string, nextPin: 
   try {
     const active = readActiveCustomer();
     const key = customerKey(active);
-    const store = readStore();
+    const store = migratePinEntry(readStore(), active);
     store[key] = normalizedNext;
     writeStore(store);
     return { ok: true };
