@@ -28,11 +28,11 @@ type StoredCustomerRecord = {
  * 2. When only one customer exists in `banc-admin:customers-v2` (and no explicit sign-out cleared session), resolves that sole customer.
  */
 export function resolveActiveCustomer(): ActiveCustomerIdentity {
-  let localActive: { id?: string; name?: string; email?: string } | null = null;
+  let localActive: { id?: string; name?: string; email?: string; username?: string } | null = null;
   try {
     const raw = window.localStorage.getItem("boc-active-customer");
     if (raw) {
-      localActive = JSON.parse(raw) as { id?: string; name?: string; email?: string };
+      localActive = JSON.parse(raw) as { id?: string; name?: string; email?: string; username?: string };
     }
   } catch {
     /* ignore */
@@ -79,6 +79,7 @@ export function resolveActiveCustomer(): ActiveCustomerIdentity {
       id: localActive.id,
       name: localActive.name,
       email: localActive.email,
+      username: localActive.username,
     };
   }
 
@@ -106,6 +107,167 @@ export function resolveActiveCustomer(): ActiveCustomerIdentity {
  * Checks whether an account belongs to the active customer.
  * Ensures multi-customer setups only surface accounts created for the signed-in customer.
  */
+/** Reads the stored `boc-active-customer` session object (no directory reconciliation). */
+export function readStoredSession(): {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+} {
+  try {
+    const raw = window.localStorage.getItem("boc-active-customer");
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { id?: string; name?: string; email?: string; username?: string };
+    if (!parsed || typeof parsed !== "object") return {};
+    return {
+      id: parsed.id ? String(parsed.id) : undefined,
+      name: parsed.name ? String(parsed.name) : undefined,
+      email: parsed.email ? String(parsed.email) : undefined,
+      username: parsed.username ? String(parsed.username) : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** Writes the session object so every identity form the app can match on is stored. */
+export function writeStoredSession(session: {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+}): void {
+  try {
+    window.localStorage.setItem(
+      "boc-active-customer",
+      JSON.stringify({
+        id: session.id,
+        name: session.name,
+        email: session.email,
+        username: session.username,
+      }),
+    );
+  } catch {
+    /* quota full / storage restricted — the hydrated directory still resolves the user */
+  }
+}
+
+/** Trims and strips line breaks; sign-in compares this exact value. */
+export function normalizePassword(password: string): string {
+  return password.replace(/[\r\n]+/g, "").trim();
+}
+
+/** True when a password has no leading/trailing whitespace the user cannot see. */
+export function hasHiddenWhitespace(password: string): boolean {
+  return password !== password.trim() || /[\r\n]/.test(password);
+}
+
+export const MIN_PASSWORD_LENGTH = 8;
+
+/**
+ * Normalises a stored customer record so legacy data (emails/usernames saved with
+ * stray whitespace or casing) still resolves. Ids are left untouched.
+ */
+export function normalizeCustomerRecord<T extends { email?: string; username?: string; password?: string }>(
+  record: T,
+): T {
+  return {
+    ...record,
+    email: typeof record.email === "string" ? record.email.trim() : record.email,
+    username: typeof record.username === "string" ? record.username.trim() : record.username,
+    password: typeof record.password === "string" ? normalizePassword(record.password) : record.password,
+  };
+}
+
+/**
+ * Picks the single customer record behind a typed user id / email / username.
+ * Emails and usernames are compared case-insensitively. When several records claim
+ * the same identifier, the account that actually still has a usable password wins
+ * (`preferUsable`), so a password reset on the active record is not shadowed by a
+ * stale duplicate.
+ */
+export function findCustomerRecord<T extends { id?: string; email?: string; username?: string; password?: string }>(
+  list: T[],
+  query: string,
+  options?: { preferUsable?: boolean },
+): { record: T | null; ambiguous: boolean; matches: T[] } {
+  const q = query.trim().toLowerCase();
+  if (!q) return { record: null, ambiguous: false, matches: [] };
+  const matches = (Array.isArray(list) ? list : []).filter((c) => {
+    const normalized = normalizeCustomerRecord(c);
+    return (
+      normalized.email?.toLowerCase() === q ||
+      normalized.username?.toLowerCase() === q ||
+      normalized.id?.trim().toLowerCase() === q
+    );
+  });
+  if (matches.length === 0) return { record: null, ambiguous: false, matches: [] };
+  const ordered =
+    options?.preferUsable === false
+      ? matches
+      : [...matches].sort((a, b) => Number(Boolean(b.password)) - Number(Boolean(a.password)));
+  return { record: ordered[0], ambiguous: matches.length > 1, matches };
+}
+
+/**
+ * The identity used for per-customer data (links, messages, PINs, cards). Resolves the
+ * signed-in customer from the hydrated directory, falling back to the stored session
+ * object when the directory has not loaded yet. Returns {} for a guest.
+ */
+export function resolveCustomerIdentity(): {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+} {
+  const active = resolveActiveCustomer();
+  if (active.id || active.email || active.username) {
+    return { id: active.id, name: active.name, email: active.email, username: active.username };
+  }
+  const session = readStoredSession();
+  if (session.id || session.email || session.username) {
+    return { id: session.id, name: session.name ?? active.name, email: session.email, username: session.username };
+  }
+  return {};
+}
+
+/**
+ * Emails / usernames / names that count as the same person across session objects,
+ * directory records, and ownership tags. Used by every per-customer store so a link,
+ * message, or PIN created under one identity form is still found under another.
+ */
+export function customerIdentityTokens(
+  identity: { id?: string; email?: string; username?: string; name?: string },
+  options?: { includeName?: boolean },
+): string[] {
+  const tokens = new Set<string>();
+  const add = (value?: string) => {
+    const trimmed = value?.trim().toLowerCase();
+    if (trimmed && trimmed !== "account holder") tokens.add(trimmed);
+  };
+  add(identity.id);
+  add(identity.email);
+  add(identity.username);
+  // Sign-in usernames are the local part of the email (see SignIn / OpenAccount)
+  add(identity.email?.trim().split("@")[0]);
+  // Display names are not unique, so secrets never match on them.
+  if (options?.includeName !== false) add(identity.name);
+  return Array.from(tokens);
+}
+
+/**
+ * True when two identity forms describe the same customer — shared id, email,
+ * username, email local part, or display name.
+ */
+export function identitiesMatch(
+  a: { id?: string; email?: string; username?: string; name?: string },
+  b: { id?: string; email?: string; username?: string; name?: string },
+): boolean {
+  const left = new Set(customerIdentityTokens(a));
+  if (left.size === 0) return false;
+  return customerIdentityTokens(b).some((token) => left.has(token));
+}
+
 export function accountBelongsToCustomer(
   account: Pick<AccountRecord, "customerId" | "ownerEmail" | "entityName" | "subtitle">,
   customer: ActiveCustomerIdentity,

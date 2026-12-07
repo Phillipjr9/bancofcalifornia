@@ -7,6 +7,12 @@ import {
   hydrateFromDatabase,
   setCachedStateValue,
 } from "../lib/dbSync";
+import {
+  MIN_PASSWORD_LENGTH,
+  findCustomerRecord,
+  normalizePassword,
+  writeStoredSession,
+} from "../lib/activeCustomer";
 import { navigate } from "../lib/router";
 import {
   ArrowRight,
@@ -99,8 +105,11 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
     const next: Errors = {};
     if (!userId.trim()) next.userId = "Enter your user ID to continue.";
     else if (userId.trim().length < 3) next.userId = "User IDs must be at least 3 characters.";
-    if (!password) next.password = "Enter a password to continue.";
-    else if (password.length < 8) next.password = "Passwords must be at least 8 characters.";
+    const typedPassword = normalizePassword(password);
+    if (!typedPassword) next.password = "Enter a password to continue.";
+    else if (typedPassword.length < MIN_PASSWORD_LENGTH) {
+      next.password = `Passwords must be at least ${MIN_PASSWORD_LENGTH} characters.`;
+    }
     return next;
   };
 
@@ -118,13 +127,15 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
     const q = userId.trim().toLowerCase();
 
+    const typedPassword = normalizePassword(password);
+
     // 1. Check Super Admin or Limited Admin credentials
     try {
       const staffList = getCachedStateValue<AdminStaff[]>("banc-admin:staff-v2", ADMIN_STAFF);
       const matchedAdmin = staffList.find(
         (s) =>
-          (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
-          s.password === password,
+          (s.username?.trim().toLowerCase() === q || s.email?.trim().toLowerCase() === q) &&
+          normalizePassword(s.password ?? "") === typedPassword,
       );
       if (matchedAdmin) {
         if (matchedAdmin.status === "Offline") {
@@ -148,14 +159,10 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
     // 2. Check registered customer credentials in banc-admin:customers-v2
     const list = getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []);
-    const matchedCustomer = Array.isArray(list)
-      ? list.find(
-          (c) =>
-            c.email?.trim().toLowerCase() === q ||
-            c.username?.trim().toLowerCase() === q ||
-            c.id?.trim().toLowerCase() === q,
-        )
-      : undefined;
+    const { record: matchedCustomer, ambiguous, matches } = findCustomerRecord(
+      Array.isArray(list) ? list : [],
+      q,
+    );
 
     if (!matchedCustomer) {
       setErrors({
@@ -165,37 +172,44 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
       return;
     }
 
-    if (matchedCustomer.segment === "Business" && mode !== "business") {
+    // Duplicate profiles sharing this email/user id: only the record whose password was typed
+    // may own the session. Otherwise a password reset on one record keeps rejecting the other,
+    // which is exactly how "password incorrect after changing it" happened before.
+    const passwordMatches = (c: SignInCustomer) =>
+      Boolean(c.password) && normalizePassword(c.password ?? "") === typedPassword;
+    const verifiedDuplicates = ambiguous ? matches.filter(passwordMatches) : [];
+
+    if (!passwordMatches(matchedCustomer) && verifiedDuplicates.length !== 1) {
+      setErrors({
+        password: ambiguous && verifiedDuplicates.length === 0
+          ? "More than one online banking profile uses that email or User ID, so the password could not be verified. Sign in with your User ID (for example CUS-1001), or ask Client Services to merge the duplicate profiles."
+          : "Incorrect password for this account.",
+      });
+      return;
+    }
+
+    const signedInCustomer = passwordMatches(matchedCustomer) ? matchedCustomer : verifiedDuplicates[0];
+
+    if (signedInCustomer.segment === "Business" && mode !== "business") {
       setLockError(
         "This profile is configured for Business Online access. Please switch to the Business Online tab above to continue.",
       );
       return;
     }
 
-    if (matchedCustomer.status === "Restricted") {
+    if (signedInCustomer.status === "Restricted") {
       setLockError(
         "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
       );
       return;
     }
 
-    if (!matchedCustomer.password || matchedCustomer.password !== password) {
-      setErrors({ password: "Incorrect password for this account." });
-      return;
-    }
-
-    try {
-      window.localStorage.setItem(
-        "boc-active-customer",
-        JSON.stringify({
-          id: matchedCustomer.id,
-          name: matchedCustomer.name,
-          email: matchedCustomer.email,
-        }),
-      );
-    } catch {
-      /* quota full — resolveActiveCustomer() still resolves via hydrated directory */
-    }
+    writeStoredSession({
+      id: signedInCustomer.id,
+      name: signedInCustomer.name,
+      email: signedInCustomer.email,
+      username: signedInCustomer.username,
+    });
     setSubmitted(true);
   };
 

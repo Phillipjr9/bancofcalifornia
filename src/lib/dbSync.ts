@@ -129,26 +129,20 @@ export async function hydrateFromDatabase(): Promise<boolean> {
         if (value === null || value === undefined) continue;
         // Never overwrite a key that has an unsent debounced write queued on this device
         if (pendingTimers.has(key)) continue;
+        // An empty server array must not erase records that only exist on this device
+        // (a payee, goal, or message created before the sync landed would vanish).
+        if (Array.isArray(value) && value.length === 0) {
+          const localValue = getCachedStateValue<unknown>(key, []);
+          if (Array.isArray(localValue) && localValue.length > 0) continue;
+        }
 
         if (key === "boc-linked-external-accounts-v1" && Array.isArray(value)) {
           try {
-            const localParsed = getCachedStateValue<{ id?: string }[]>(key, []);
-            if (Array.isArray(localParsed) && localParsed.length > 0 && value.length === 0) {
-              const upgradedLocal = localParsed.map((item) => {
-                if (!item || typeof item !== "object") return item;
-                const rec = item as Record<string, unknown>;
-                return { ...rec, status: rec.status === "Revoked" ? "Revoked" : "Active" };
-              });
-              setCachedStateValue(key, upgradedLocal);
-              fetch(apiUrl, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ key, value: upgradedLocal }),
-              }).catch(() => {});
-              updated = true;
-              continue;
-            }
-            if (Array.isArray(localParsed) && localParsed.length > 0 && value.length > 0) {
+            const localParsed = getCachedStateValue<{ id?: string; updatedAt?: string; linkedAt?: string }[]>(key, []);
+            if (Array.isArray(localParsed) && localParsed.length > 0) {
+              // Union remote + local links by id. Remote is authoritative when it has
+              // the record (approvals / revocations land there), local keeps links that
+              // were created on this device and have not reached the server yet.
               const mergedMap = new Map<string, Record<string, unknown>>();
               for (const item of value as Record<string, unknown>[]) {
                 if (item && typeof item.id === "string") {
@@ -241,11 +235,15 @@ export function flushPendingDatabaseSyncs(): void {
 
 /**
  * Persists a key/value pair to Neon Postgres (/api/state) with light debouncing.
+ *
+ * Writes requested before the first hydration still go out: skipping them lost any
+ * change made in the first moments of a session (a preference toggle, a new payee, a
+ * linked account) while the UI reported it as saved. The queued key is also excluded
+ * from the hydration overwrite so the pending local value wins.
  */
 export function syncKeyToDatabase(key: string, value: unknown): void {
   const apiUrl = getStateApiUrl();
   if (!apiUrl) return;
-  if (!hydrationAttempted) return;
 
   const existing = pendingTimers.get(key);
   if (existing) window.clearTimeout(existing);

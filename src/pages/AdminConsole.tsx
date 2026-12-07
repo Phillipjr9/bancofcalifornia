@@ -41,7 +41,14 @@ import {
   type AdminStaff,
   type AuditEntry,
 } from "../data/adminData";
-import { localIsoDate, parseLedgerTimestamp } from "../lib/activeCustomer";
+import {
+  MIN_PASSWORD_LENGTH,
+  findCustomerRecord,
+  hasHiddenWhitespace,
+  localIsoDate,
+  normalizePassword,
+  parseLedgerTimestamp,
+} from "../lib/activeCustomer";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
 import {
   clearDatabaseState,
@@ -205,6 +212,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [staff, setStaff] = useState(() => readDemoState("staff-v2", ADMIN_STAFF));
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
+  const [customerPassword, setCustomerPassword] = useState("");
+  const [confirmCustomerPassword, setConfirmCustomerPassword] = useState("");
+  const [customerPasswordError, setCustomerPasswordError] = useState("");
   const [segmentFilter, setSegmentFilter] = useState<"All" | "Personal" | "Business" | "Private">("All");
   const [accountKindFilter, setAccountKindFilter] = useState<"all" | "deposit" | "credit" | "loan">("all");
   const [auditSeverityFilter, setAuditSeverityFilter] = useState<"all" | AuditEntry["severity"]>("all");
@@ -274,7 +284,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [selectedNewAccountKeys, setSelectedNewAccountKeys] = useState<string[]>(DEFAULT_TEMPLATES_BY_SEGMENT.Personal);
 
   const [showIssueCard, setShowIssueCard] = useState(false);
-  const [newCard, setNewCard] = useState({ holder: "", role: "", monthlyLimit: "5000" });
+  const [newCard, setNewCard] = useState({ holder: "", role: "", monthlyLimit: "5000", customerId: "" });
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [editingCardLimit, setEditingCardLimit] = useState("");
 
@@ -320,6 +330,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         : []);
     return perms.includes(sec);
   };
+
+  useEffect(() => {
+    setCustomerPassword("");
+    setConfirmCustomerPassword("");
+    setCustomerPasswordError("");
+  }, [selectedCustomer?.id]);
 
   const pendingCount =
     approvals.filter((a) => a.status === "pending").length +
@@ -377,6 +393,49 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       decision === "approved"
         ? `Check #${item.checkNumber} authorized for payment.`
         : `Check #${item.checkNumber} marked return — funds protected.`,
+    );
+  };
+
+  const changeCustomerPassword = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!adminAuthed || !isSuperAdmin || !selectedCustomer) return;
+    const nextPassword = normalizePassword(customerPassword);
+    if (nextPassword.length < MIN_PASSWORD_LENGTH) {
+      setCustomerPasswordError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
+    if (hasHiddenWhitespace(customerPassword)) {
+      setCustomerPasswordError("Password cannot start or end with a space.");
+      return;
+    }
+    if (nextPassword !== normalizePassword(confirmCustomerPassword)) {
+      setCustomerPasswordError("Passwords do not match.");
+      return;
+    }
+    const customer = customers.find((c) => c.id === selectedCustomer.id);
+    if (!customer) {
+      setCustomerPasswordError("Customer not found. Close and reopen the customer details.");
+      return;
+    }
+    // If another record also claims this email/username, signing in by email resolves to
+    // that record — warn so the customer is told to use their User ID.
+    const lookupKey = customer.email?.trim() || customer.username?.trim() || customer.id;
+    const { ambiguous } = findCustomerRecord(customers, lookupKey, { preferUsable: false });
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === customer.id
+          ? { ...c, password: nextPassword, email: c.email?.trim(), username: c.username?.trim() }
+          : c,
+      ),
+    );
+    setCustomerPassword("");
+    setConfirmCustomerPassword("");
+    setCustomerPasswordError("");
+    pushAudit("Customer password changed", `${customer.name} (${customer.id}) password changed by an administrator.`, "warning");
+    notify(
+      ambiguous
+        ? `Password updated for ${customer.name}. Another profile shares this email/username, so the customer should sign in with User ID ${customer.id}.`
+        : `Password updated for ${customer.name}.`,
     );
   };
 
@@ -451,6 +510,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     if (!isSuperAdmin) return;
     const matchedCustomer =
       customers.find((c) => c.id === newExternalLink.customerId) ?? customers[0];
+    if (!matchedCustomer) {
+      notify("Create a customer profile first — an external account must be linked to a customer.");
+      return;
+    }
     const holder =
       newExternalLink.accountHolder.trim() || matchedCustomer?.name || "";
     const result = addLinkedExternalAccount({
@@ -461,9 +524,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       confirmAccountNumber: newExternalLink.accountNumber,
       accountType: newExternalLink.accountType,
       nickname: newExternalLink.nickname,
-      customerId: matchedCustomer?.id,
-      customerName: matchedCustomer?.name || holder,
-      customerEmail: matchedCustomer?.email,
+      customerId: matchedCustomer.id,
+      customerName: matchedCustomer.name || holder,
+      customerEmail: matchedCustomer.email,
+      customerUsername: matchedCustomer.username,
     });
     if (!result.ok) {
       notify(result.error);
@@ -517,8 +581,20 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter a customer name and email.");
       return;
     }
-    if (newCustomer.password.trim().length < 8) {
-      notify("Enter a login password of at least 8 characters.");
+    const newCustomerEmail = newCustomer.email.trim().toLowerCase();
+    if (customers.some((c) => c.email?.trim().toLowerCase() === newCustomerEmail)) {
+      // One profile per email: a duplicate lets one record shadow the other's password
+      // at sign-in, which looks like "the password I set did not work".
+      notify("A customer profile already uses that email address. Use a unique email.");
+      return;
+    }
+    const typedNewPassword = normalizePassword(newCustomer.password);
+    if (typedNewPassword.length < MIN_PASSWORD_LENGTH) {
+      notify(`Enter a login password of at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
+    if (hasHiddenWhitespace(newCustomer.password)) {
+      notify("The login password cannot start or end with a space.");
       return;
     }
     const openedDate = newCustomer.openedDate;
@@ -531,7 +607,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       return;
     }
 
-    const id = `CUS-${1000 + customers.length + 1}`;
+    const usedIds = new Set(customers.map((c) => c.id));
+    let nextIdNumber = 1000 + customers.length + 1;
+    while (usedIds.has(`CUS-${nextIdNumber}`)) nextIdNumber += 1;
+    const id = `CUS-${nextIdNumber}`;
     const chosenTemplates = ACCOUNT_TEMPLATES.filter((t) => selectedNewAccountKeys.includes(t.key));
     const provisionedAccounts: AccountRecord[] = chosenTemplates.map((tpl, idx) => ({
       id: `admin-${Date.now()}-${idx}` as AccountRecord["id"],
@@ -631,7 +710,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       segment: newCustomer.segment,
       email: newCustomer.email.trim(),
       username: newCustomer.username.trim() || newCustomer.email.trim().split("@")[0],
-      password: newCustomer.password.trim(),
+      password: typedNewPassword,
       phone: newCustomer.phone.trim() || "Not provided",
       city: newCustomer.city.trim() || "Not provided",
       since: sinceLabel,
@@ -1030,6 +1109,11 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter holder name, role, and a cap of at least $500.");
       return;
     }
+    const matchedCust = customers.find((c) => c.id === newCard.customerId) ?? customers[0];
+    if (!matchedCust) {
+      notify("Create a customer profile first — an employee card must belong to a customer.");
+      return;
+    }
     const last4 = String(Math.floor(1000 + Math.random() * 9000));
     const card: EmployeeCard = {
       id: `ec-${Date.now()}`,
@@ -1039,11 +1123,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       monthlyLimit: limit,
       monthSpend: 0,
       frozen: false,
+      // Without an owner tag the card is filtered out of every customer's dashboard.
+      customerId: matchedCust.id,
     };
     setCards((prev) => [card, ...prev]);
-    pushAudit("Employee card issued", `${card.holder} (${card.role}) issued BancEdge® card •••• ${last4} with ${formatCurrency(limit)} monthly cap.`);
-    notify(`Issued card •••• ${last4} for ${card.holder}.`);
-    setNewCard({ holder: "", role: "", monthlyLimit: "5000" });
+    pushAudit("Employee card issued", `${card.holder} (${card.role}) issued BancEdge® card •••• ${last4} with ${formatCurrency(limit)} monthly cap for ${matchedCust.name} (${matchedCust.id}).`);
+    notify(`Issued card •••• ${last4} for ${card.holder} · ${matchedCust.name}.`);
+    setNewCard({ holder: "", role: "", monthlyLimit: "5000", customerId: "" });
     setShowIssueCard(false);
   };
 
@@ -2231,7 +2317,34 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 {showIssueCard && (
                   <div className="mb-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                     <h3 className="font-display text-[15px] font-bold text-[#12242f]">Issue employee card</h3>
-                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <label className="text-[11.5px] font-semibold text-[#51606c]">
+                        Customer relationship
+                        <select
+                          value={newCard.customerId}
+                          onChange={(e) => {
+                            const cid = e.target.value;
+                            const found = customers.find((c) => c.id === cid);
+                            setNewCard((prev) => ({
+                              ...prev,
+                              customerId: cid,
+                              holder: prev.holder || found?.name || "",
+                            }));
+                          }}
+                          className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]"
+                        >
+                          <option value="">
+                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
+                          </option>
+                          {customers.slice(1).map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
                       <label className="text-[11.5px] font-semibold text-[#51606c]">
                         Cardholder name
                         <input
@@ -3562,7 +3675,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
           onClick={() => setSelectedCustomer(null)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
@@ -3691,6 +3804,27 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   );
                 })()}
               </div>
+            )}
+
+            {isSuperAdmin && (
+              <form onSubmit={changeCustomerPassword} className="mt-5 rounded-xl border border-[#e2e7ec] bg-[#f8fafc] p-4">
+                <h4 className="text-sm font-bold text-[#12242f]">Change customer password</h4>
+                <p className="mt-1 text-xs text-[#647580]">
+                  Set a new password of at least {MIN_PASSWORD_LENGTH} characters. It cannot start or end with a space.
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="text-xs font-semibold text-[#3c4c58]">
+                    New password
+                    <input type="password" autoComplete="new-password" value={customerPassword} onChange={(e) => setCustomerPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-semibold text-[#3c4c58]">
+                    Confirm password
+                    <input type="password" autoComplete="new-password" value={confirmCustomerPassword} onChange={(e) => setConfirmCustomerPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-sm" />
+                  </label>
+                </div>
+                {customerPasswordError && <p role="alert" className="mt-2 text-xs text-[#b3261e]">{customerPasswordError}</p>}
+                <button type="submit" className="mt-3 rounded-full bg-[#001b2c] px-4 py-2 text-xs font-bold text-white hover:bg-[#007db6]">Update password</button>
+              </form>
             )}
 
             <div className="mt-6 flex gap-2">

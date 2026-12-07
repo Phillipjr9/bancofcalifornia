@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
-import { localIsoDate } from "../lib/activeCustomer";
+import {
+  hasHiddenWhitespace,
+  localIsoDate,
+  normalizePassword,
+  writeStoredSession,
+} from "../lib/activeCustomer";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
@@ -115,6 +120,7 @@ export function OpenAccount() {
     if (!fields.city.trim()) e.city = "City is required.";
     if (!/^\d{5}$/.test(fields.zip)) e.zip = "Enter a 5-digit ZIP code.";
     if (fields.password.length < 8) e.password = "Use at least 8 characters.";
+    else if (hasHiddenWhitespace(fields.password)) e.password = "Password cannot start or end with a space.";
     if (fields.confirmPassword !== fields.password) e.confirmPassword = "Passwords do not match.";
     if (isBusiness && !fields.businessName.trim()) e.businessName = "Legal business name is required.";
     return e;
@@ -172,19 +178,38 @@ export function OpenAccount() {
         // Register the new applicant so they appear in Admin Console & can sign in
         const fullName = `${fields.firstName.trim()} ${fields.lastName.trim()}`.trim();
         const ownerName = isBusiness && fields.businessName.trim() ? fields.businessName.trim() : fullName;
-        const existing = getCachedStateValue<{ id?: string }[]>("banc-admin:customers-v2", []);
+        const existing = getCachedStateValue<{ id?: string; email?: string; username?: string }[]>(
+          "banc-admin:customers-v2",
+          [],
+        );
+        const applicantEmail = fields.email.trim();
+        // One profile per email: a second record with the same address lets one sign-in
+        // shadow the other's password whenever a password is changed or reset.
+        const emailTaken = (Array.isArray(existing) ? existing : []).some(
+          (c) => c.email?.trim().toLowerCase() === applicantEmail.toLowerCase(),
+        );
+        if (emailTaken) {
+          setErrors({
+            email: "An online banking profile already exists for this email. Sign in instead, or use a different email.",
+          });
+          setStep(1);
+          return;
+        }
+        const usedIds = new Set((Array.isArray(existing) ? existing : []).map((c) => c.id));
         const maxNumericId = (Array.isArray(existing) ? existing : []).reduce((max, c) => {
           const match = typeof c?.id === "string" ? /^CUS-(\d+)$/.exec(c.id) : null;
           const num = match ? Number.parseInt(match[1], 10) : 0;
           return num > max ? num : max;
         }, 1000);
+        let nextIdNumber = maxNumericId + 1;
+        while (usedIds.has(`CUS-${nextIdNumber}`)) nextIdNumber += 1;
         const newRecord = {
-          id: `CUS-${maxNumericId + 1}`,
+          id: `CUS-${nextIdNumber}`,
           name: ownerName,
           segment: isBusiness ? "Business" : "Personal",
-          email: fields.email.trim(),
-          username: fields.email.trim().split("@")[0],
-          password: fields.password,
+          email: applicantEmail,
+          username: applicantEmail.split("@")[0],
+          password: normalizePassword(fields.password),
           phone: fields.phone.trim() || "Not provided",
           city: `${fields.city.trim()}, ${fields.state}`,
           since: new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
@@ -195,14 +220,12 @@ export function OpenAccount() {
         };
         const updatedCustomers = [newRecord, ...(Array.isArray(existing) ? existing : [])];
         setCachedStateValue("banc-admin:customers-v2", updatedCustomers);
-        try {
-          localStorage.setItem(
-            "boc-active-customer",
-            JSON.stringify({ id: newRecord.id, name: newRecord.name, email: newRecord.email }),
-          );
-        } catch {
-          /* ignore */
-        }
+        writeStoredSession({
+          id: newRecord.id,
+          name: newRecord.name,
+          email: newRecord.email,
+          username: newRecord.username,
+        });
         syncKeyToDatabase("banc-admin:customers-v2", updatedCustomers);
 
         // Provision the applied account in boc-accounts-v2 for this customer so the dashboard opens directly

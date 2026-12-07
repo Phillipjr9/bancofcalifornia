@@ -1,4 +1,8 @@
-import { resolveActiveCustomer } from "./activeCustomer";
+import {
+  customerIdentityTokens,
+  identitiesMatch,
+  resolveCustomerIdentity,
+} from "./activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 export type LinkedExternalAccountStatus = "Active" | "Pending Verification" | "Revoked";
@@ -16,6 +20,7 @@ export type LinkedExternalAccount = {
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
+  customerUsername?: string;
   linkedAt?: string;
   updatedAt?: string;
   reviewedBy?: string;
@@ -24,16 +29,48 @@ export type LinkedExternalAccount = {
 
 export const EXTERNAL_ACCOUNTS_KEY = "boc-linked-external-accounts-v1";
 
-function readActiveCustomerMeta(): { customerId?: string; customerName?: string; customerEmail?: string } {
-  const active = resolveActiveCustomer();
-  if (active.id || active.email || active.name !== "Account Holder") {
-    return {
-      customerId: active.id ? String(active.id) : undefined,
-      customerName: active.name ? String(active.name) : undefined,
-      customerEmail: active.email ? String(active.email) : undefined,
-    };
+/**
+ * The identity used for ownership of links, messages, PINs, and cards: the signed-in
+ * customer's directory record, reconciled with the stored session when the directory
+ * has not hydrated yet. Returns {} for a guest so nothing is claimed by accident.
+ */
+function resolveOwnerIdentity(): {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+} {
+  return resolveCustomerIdentity();
+}
+
+/** True when a stored external link belongs to the active customer. */
+function isOwnedByActiveCustomer(
+  account: LinkedExternalAccount,
+  owner: { id?: string; name?: string; email?: string; username?: string },
+): boolean {
+  // One identity token set covers id, email, username, email local part, and name so a
+  // link cannot be lost when the session resolves the customer in a different form.
+  const ownerTokens = new Set(customerIdentityTokens(owner));
+  const linkTokens = [
+    account.customerId?.replace(/^email:/i, ""),
+    account.customerEmail,
+    account.customerUsername,
+    account.customerName,
+    account.accountHolder,
+  ]
+    .filter((token): token is string => Boolean(token))
+    .map((token) => token.trim().toLowerCase());
+  if (linkTokens.some((token) => ownerTokens.has(token))) return true;
+
+  // Pre-ownership links (and the holder name typed on the form) can differ from the
+  // signed-in profile name, so fall back to the stored entity name.
+  if (!account.customerId && !account.customerEmail && !account.customerUsername) {
+    return (
+      identitiesMatch(owner, { name: account.accountHolder }) ||
+      identitiesMatch(owner, { name: account.customerName })
+    );
   }
-  return {};
+  return false;
 }
 
 function sanitizeAccount(raw: LinkedExternalAccount): LinkedExternalAccount | null {
@@ -63,6 +100,7 @@ function sanitizeAccount(raw: LinkedExternalAccount): LinkedExternalAccount | nu
     customerId: raw.customerId ? String(raw.customerId) : undefined,
     customerName: raw.customerName ? String(raw.customerName) : undefined,
     customerEmail: raw.customerEmail ? String(raw.customerEmail) : undefined,
+    customerUsername: raw.customerUsername ? String(raw.customerUsername) : undefined,
     linkedAt: raw.linkedAt ? String(raw.linkedAt) : undefined,
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
     reviewedBy: raw.reviewedBy ? String(raw.reviewedBy) : undefined,
@@ -98,15 +136,9 @@ export function getLinkedExternalAccounts(options?: { all?: boolean }): LinkedEx
       return clean;
     }
 
-    const active = resolveActiveCustomer();
-    if (!active.id && !active.email) return [];
-    return clean.filter((acc) => {
-      if (acc.customerId && active.id) return acc.customerId === active.id;
-      if (acc.customerEmail && active.email) {
-        return acc.customerEmail.toLowerCase() === active.email.toLowerCase();
-      }
-      return false;
-    });
+    const owner = resolveOwnerIdentity();
+    if (!owner.id && !owner.email && !owner.username && !owner.name) return [];
+    return clean.filter((acc) => isOwnedByActiveCustomer(acc, owner));
   } catch {
     return [];
   }
@@ -127,6 +159,7 @@ export function addLinkedExternalAccount(input: {
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
+  customerUsername?: string;
 }): { ok: true; accounts: LinkedExternalAccount[] } | { ok: false; error: string } {
   const bank = input.bank.trim();
   const accountHolder = input.accountHolder.trim();
@@ -152,7 +185,7 @@ export function addLinkedExternalAccount(input: {
     return { ok: false, error: "Account number and confirmation do not match." };
   }
 
-  const customerMeta = readActiveCustomerMeta();
+  const owner = resolveOwnerIdentity();
   const nowIso = new Date().toISOString();
   const allAccounts = getLinkedExternalAccounts({ all: true });
   const next: LinkedExternalAccount = {
@@ -165,15 +198,18 @@ export function addLinkedExternalAccount(input: {
     accountNumber: accountDigits,
     nickname: nickname || undefined,
     status: "Active",
-    customerId: input.customerId ?? customerMeta.customerId,
-    customerName: input.customerName ?? customerMeta.customerName ?? accountHolder,
-    customerEmail: input.customerEmail ?? customerMeta.customerEmail,
+    // Always stamp an owner key so the new link is visible to the customer who created it.
+    customerId: input.customerId ?? owner.id ?? (owner.email ? `email:${owner.email.toLowerCase()}` : undefined),
+    customerName: input.customerName ?? owner.name ?? accountHolder,
+    customerEmail: input.customerEmail ?? owner.email,
+    customerUsername: input.customerUsername ?? owner.username,
     linkedAt: nowIso,
     updatedAt: nowIso,
   };
 
   const updatedAll = [next, ...allAccounts];
   writeLinkedExternalAccounts(updatedAll);
+  // Admin Console passes an explicit customerId and needs the full book; customers only see their own.
   const returned = input.customerId ? updatedAll : getLinkedExternalAccounts();
   return { ok: true, accounts: returned };
 }
