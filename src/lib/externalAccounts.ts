@@ -16,6 +16,7 @@ export type LinkedExternalAccount = {
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
+  customerUsername?: string;
   linkedAt?: string;
   updatedAt?: string;
   reviewedBy?: string;
@@ -24,16 +25,89 @@ export type LinkedExternalAccount = {
 
 export const EXTERNAL_ACCOUNTS_KEY = "boc-linked-external-accounts-v1";
 
-function readActiveCustomerMeta(): { customerId?: string; customerName?: string; customerEmail?: string } {
+function readActiveCustomerMeta(): {
+  customerId?: string;
+  customerName?: string;
+  customerEmail?: string;
+  customerUsername?: string;
+} {
   const active = resolveActiveCustomer();
-  if (active.id || active.email || active.name !== "Account Holder") {
+  if (active.id || active.email || active.username || active.name !== "Account Holder") {
     return {
       customerId: active.id ? String(active.id) : undefined,
       customerName: active.name ? String(active.name) : undefined,
       customerEmail: active.email ? String(active.email) : undefined,
+      customerUsername: active.username ? String(active.username) : undefined,
     };
   }
   return {};
+}
+
+const same = (a?: string, b?: string): boolean =>
+  Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
+
+/**
+ * Resolves the signed-in customer identity used for ownership. Falls back to the
+ * stored session object when the directory has not hydrated yet, so a freshly
+ * signed-in customer is never treated as an anonymous guest.
+ */
+function resolveOwnerIdentity(): {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+} {
+  const meta = readActiveCustomerMeta();
+  if (meta.customerId || meta.customerEmail) {
+    return {
+      id: meta.customerId,
+      name: meta.customerName,
+      email: meta.customerEmail,
+      username: meta.customerUsername,
+    };
+  }
+
+  try {
+    const raw = window.localStorage.getItem("boc-active-customer");
+    if (raw) {
+      const session = JSON.parse(raw) as { id?: string; name?: string; email?: string; username?: string };
+      if (session && (session.id || session.email || session.username)) {
+        return {
+          id: session.id ? String(session.id) : undefined,
+          name: session.name ? String(session.name) : meta.customerName,
+          email: session.email ? String(session.email) : undefined,
+          username: session.username ? String(session.username) : undefined,
+        };
+      }
+    }
+  } catch {
+    /* storage unavailable — fall through to whatever the directory resolved */
+  }
+
+  return { name: meta.customerName, id: meta.customerId, email: meta.customerEmail, username: meta.customerUsername };
+}
+
+/** True when a stored external link belongs to the active customer. */
+function isOwnedByActiveCustomer(
+  account: LinkedExternalAccount,
+  owner: { id?: string; name?: string; email?: string; username?: string },
+): boolean {
+  if (owner.id && account.customerId) {
+    if (same(owner.id, account.customerId)) return true;
+  }
+  if (owner.email && account.customerEmail) {
+    if (same(owner.email, account.customerEmail)) return true;
+  }
+  if (owner.email) {
+    const upper = owner.email.toUpperCase();
+    if (account.customerId?.toUpperCase() === `EMAIL:${upper}`) return true;
+  }
+  // Legacy links saved before ownership tagging existed: match on holder name.
+  if (!account.customerId && !account.customerEmail && !account.customerUsername) {
+    return same(owner.name, account.accountHolder) || (owner.name ? same(owner.name, account.customerName) : false);
+  }
+  if (owner.name && !account.customerId && same(owner.name, account.customerName)) return true;
+  return false;
 }
 
 function sanitizeAccount(raw: LinkedExternalAccount): LinkedExternalAccount | null {
@@ -63,6 +137,7 @@ function sanitizeAccount(raw: LinkedExternalAccount): LinkedExternalAccount | nu
     customerId: raw.customerId ? String(raw.customerId) : undefined,
     customerName: raw.customerName ? String(raw.customerName) : undefined,
     customerEmail: raw.customerEmail ? String(raw.customerEmail) : undefined,
+    customerUsername: raw.customerUsername ? String(raw.customerUsername) : undefined,
     linkedAt: raw.linkedAt ? String(raw.linkedAt) : undefined,
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
     reviewedBy: raw.reviewedBy ? String(raw.reviewedBy) : undefined,
@@ -98,15 +173,9 @@ export function getLinkedExternalAccounts(options?: { all?: boolean }): LinkedEx
       return clean;
     }
 
-    const active = resolveActiveCustomer();
-    if (!active.id && !active.email) return [];
-    return clean.filter((acc) => {
-      if (acc.customerId && active.id) return acc.customerId === active.id;
-      if (acc.customerEmail && active.email) {
-        return acc.customerEmail.toLowerCase() === active.email.toLowerCase();
-      }
-      return false;
-    });
+    const owner = resolveOwnerIdentity();
+    if (!owner.id && !owner.email && !owner.username && !owner.name) return [];
+    return clean.filter((acc) => isOwnedByActiveCustomer(acc, owner));
   } catch {
     return [];
   }
@@ -127,6 +196,7 @@ export function addLinkedExternalAccount(input: {
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
+  customerUsername?: string;
 }): { ok: true; accounts: LinkedExternalAccount[] } | { ok: false; error: string } {
   const bank = input.bank.trim();
   const accountHolder = input.accountHolder.trim();
@@ -152,7 +222,7 @@ export function addLinkedExternalAccount(input: {
     return { ok: false, error: "Account number and confirmation do not match." };
   }
 
-  const customerMeta = readActiveCustomerMeta();
+  const owner = resolveOwnerIdentity();
   const nowIso = new Date().toISOString();
   const allAccounts = getLinkedExternalAccounts({ all: true });
   const next: LinkedExternalAccount = {
@@ -165,15 +235,18 @@ export function addLinkedExternalAccount(input: {
     accountNumber: accountDigits,
     nickname: nickname || undefined,
     status: "Active",
-    customerId: input.customerId ?? customerMeta.customerId,
-    customerName: input.customerName ?? customerMeta.customerName ?? accountHolder,
-    customerEmail: input.customerEmail ?? customerMeta.customerEmail,
+    // Always stamp an owner key so the new link is visible to the customer who created it.
+    customerId: input.customerId ?? owner.id ?? (owner.email ? `email:${owner.email.toLowerCase()}` : undefined),
+    customerName: input.customerName ?? owner.name ?? accountHolder,
+    customerEmail: input.customerEmail ?? owner.email,
+    customerUsername: input.customerUsername ?? owner.username,
     linkedAt: nowIso,
     updatedAt: nowIso,
   };
 
   const updatedAll = [next, ...allAccounts];
   writeLinkedExternalAccounts(updatedAll);
+  // Admin Console passes an explicit customerId and needs the full book; customers only see their own.
   const returned = input.customerId ? updatedAll : getLinkedExternalAccounts();
   return { ok: true, accounts: returned };
 }

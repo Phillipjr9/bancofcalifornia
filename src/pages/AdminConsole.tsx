@@ -451,6 +451,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     if (!isSuperAdmin) return;
     const matchedCustomer =
       customers.find((c) => c.id === newExternalLink.customerId) ?? customers[0];
+    if (!matchedCustomer) {
+      notify("Create a customer profile first — an external account must be linked to a customer.");
+      return;
+    }
     const holder =
       newExternalLink.accountHolder.trim() || matchedCustomer?.name || "";
     const result = addLinkedExternalAccount({
@@ -461,9 +465,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       confirmAccountNumber: newExternalLink.accountNumber,
       accountType: newExternalLink.accountType,
       nickname: newExternalLink.nickname,
-      customerId: matchedCustomer?.id,
-      customerName: matchedCustomer?.name || holder,
-      customerEmail: matchedCustomer?.email,
+      customerId: matchedCustomer.id,
+      customerName: matchedCustomer.name || holder,
+      customerEmail: matchedCustomer.email,
+      customerUsername: matchedCustomer.username,
     });
     if (!result.ok) {
       notify(result.error);

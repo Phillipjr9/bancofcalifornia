@@ -132,23 +132,11 @@ export async function hydrateFromDatabase(): Promise<boolean> {
 
         if (key === "boc-linked-external-accounts-v1" && Array.isArray(value)) {
           try {
-            const localParsed = getCachedStateValue<{ id?: string }[]>(key, []);
-            if (Array.isArray(localParsed) && localParsed.length > 0 && value.length === 0) {
-              const upgradedLocal = localParsed.map((item) => {
-                if (!item || typeof item !== "object") return item;
-                const rec = item as Record<string, unknown>;
-                return { ...rec, status: rec.status === "Revoked" ? "Revoked" : "Active" };
-              });
-              setCachedStateValue(key, upgradedLocal);
-              fetch(apiUrl, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ key, value: upgradedLocal }),
-              }).catch(() => {});
-              updated = true;
-              continue;
-            }
-            if (Array.isArray(localParsed) && localParsed.length > 0 && value.length > 0) {
+            const localParsed = getCachedStateValue<{ id?: string; updatedAt?: string; linkedAt?: string }[]>(key, []);
+            if (Array.isArray(localParsed) && localParsed.length > 0) {
+              // Union remote + local links by id. Remote is authoritative when it has
+              // the record (approvals / revocations land there), local keeps links that
+              // were created on this device and have not reached the server yet.
               const mergedMap = new Map<string, Record<string, unknown>>();
               for (const item of value as Record<string, unknown>[]) {
                 if (item && typeof item.id === "string") {

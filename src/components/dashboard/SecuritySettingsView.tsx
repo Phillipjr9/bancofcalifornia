@@ -273,6 +273,14 @@ export function SecuritySettingsView({
       setExternalLinkError(result.error);
       return;
     }
+    if (result.accounts.length === 0) {
+      // Saved, but the link could not be attached to this profile — tell the customer
+      // instead of showing a success banner for an account that will not appear.
+      setExternalLinkError(
+        "We saved the account but could not attach it to your profile. Sign out and sign back in, then link the account again.",
+      );
+      return;
+    }
 
     setLinkedExternalAccounts(result.accounts);
     syncKeyToDatabase(EXTERNAL_ACCOUNTS_KEY, result.accounts);
