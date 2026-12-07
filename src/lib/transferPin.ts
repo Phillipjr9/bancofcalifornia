@@ -1,4 +1,4 @@
-import { customerIdentityTokens, resolveActiveCustomer } from "./activeCustomer";
+import { customerIdentityTokens, resolveCustomerIdentity } from "./activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 type ActiveCustomer = {
@@ -13,8 +13,10 @@ type TransferPinStore = Record<string, string>;
 const TRANSFER_PIN_KEY = "boc-transfer-pin-v1";
 
 function readActiveCustomer(): ActiveCustomer {
-  const resolved = resolveActiveCustomer();
-  if (resolved.id || resolved.email || resolved.name !== "Account Holder") {
+  // Shared identity resolution: falls back to the stored session when the customer
+  // directory has not hydrated yet, so a PIN created in that window is not orphaned.
+  const resolved = resolveCustomerIdentity();
+  if (resolved.id || resolved.email || resolved.username || resolved.name) {
     return resolved;
   }
   return {};

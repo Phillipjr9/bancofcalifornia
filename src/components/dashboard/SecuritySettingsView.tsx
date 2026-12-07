@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import { formatCurrency } from "../../data/dashboardData";
-import { resolveActiveCustomer, resolveSessionLocationLabel } from "../../lib/activeCustomer";
+import {
+  MIN_PASSWORD_LENGTH,
+  findCustomerRecord,
+  hasHiddenWhitespace,
+  normalizePassword,
+  resolveActiveCustomer,
+  resolveSessionLocationLabel,
+  writeStoredSession,
+} from "../../lib/activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "../../lib/dbSync";
 import {
   addLinkedExternalAccount,
@@ -19,6 +27,7 @@ type CustomerRecord = {
   name?: string;
   email?: string;
   username?: string;
+  password?: string;
   phone?: string;
   city?: string;
 };
@@ -65,6 +74,11 @@ export function SecuritySettingsView({
   const [profileDirty, setProfileDirty] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
+  const [confirmNextPassword, setConfirmNextPassword] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordSaved, setPasswordSaved] = useState(false);
 
   const stored = getCachedStateValue<Record<string, boolean | number>>(SECURITY_SETTINGS_KEY, {});
   const [passkeyEnabled, setPasskeyEnabled] = useState(stored.passkeyEnabled !== false);
@@ -145,6 +159,71 @@ export function SecuritySettingsView({
     };
   }, [profileDirty]);
 
+  const changePassword = () => {
+    setPasswordError("");
+    setPasswordSaved(false);
+
+    const current = normalizePassword(currentPassword);
+    const next = normalizePassword(nextPassword);
+    const confirm = normalizePassword(confirmNextPassword);
+
+    if (!current) {
+      setPasswordError("Enter your current password.");
+      return;
+    }
+    if (next.length < MIN_PASSWORD_LENGTH) {
+      setPasswordError(`New password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
+    if (hasHiddenWhitespace(nextPassword)) {
+      setPasswordError("Your new password cannot start or end with a space.");
+      return;
+    }
+    if (next !== confirm) {
+      setPasswordError("New password and confirmation do not match.");
+      return;
+    }
+    if (next === current) {
+      setPasswordError("Choose a password you have not used for this profile.");
+      return;
+    }
+
+    const list = getCachedStateValue<CustomerRecord[]>("banc-admin:customers-v2", []);
+    const resolved = resolveActiveCustomer();
+    const { record, ambiguous } = findCustomerRecord(
+      Array.isArray(list) ? list : [],
+      activeCustomer.id || activeCustomer.email || resolved.email || resolved.name || "",
+      { preferUsable: false },
+    );
+    if (!record) {
+      setPasswordError("We could not find your online banking profile. Contact Client Services.");
+      return;
+    }
+    if (ambiguous && !activeCustomer.id) {
+      setPasswordError(
+        "More than one profile matches this session. Sign out, sign in with your User ID, and try again.",
+      );
+      return;
+    }
+    if (normalizePassword(record.password ?? "") !== current) {
+      setPasswordError("Current password is incorrect.");
+      return;
+    }
+
+    const targetId = record.id ?? activeCustomer.id;
+    const updated = list.map((c) =>
+      (targetId ? c.id === targetId : c === record) ? { ...c, password: next } : c,
+    );
+    setCachedStateValue("banc-admin:customers-v2", updated);
+    syncKeyToDatabase("banc-admin:customers-v2", updated);
+    window.dispatchEvent(new Event("boc-profile-updated"));
+    setCurrentPassword("");
+    setNextPassword("");
+    setConfirmNextPassword("");
+    setPasswordSaved(true);
+    setTimeout(() => setPasswordSaved(false), 2400);
+  };
+
   const saveProfile = () => {
     const nextName = profileName.trim();
     const nextEmail = profileEmail.trim();
@@ -164,21 +243,20 @@ export function SecuritySettingsView({
     setProfileError("");
 
     try {
-      try {
-        window.localStorage.setItem(
-          "boc-active-customer",
-          JSON.stringify({
-            id: activeCustomer.id,
-            name: nextName,
-            email: nextEmail,
-          }),
-        );
-      } catch {
-        /* localStorage quota or restricted — customer directory sync below remains authoritative */
-      }
-
       const list = getCachedStateValue<CustomerRecord[]>("banc-admin:customers-v2", []);
       if (Array.isArray(list) && list.length > 0) {
+        // Emails and usernames are sign-in identifiers, so they must stay unique —
+        // otherwise one profile can shadow the other's password at sign-in.
+        const clash = list.find(
+          (c) =>
+            c.id !== activeCustomer.id &&
+            ((c.email && nextEmail && c.email.trim().toLowerCase() === nextEmail.toLowerCase()) ||
+              (c.username && nextUser && c.username.trim().toLowerCase() === nextUser.toLowerCase())),
+        );
+        if (clash) {
+          setProfileError("Another profile already uses that email or username.");
+          return;
+        }
         const lowerPrevEmail = activeCustomer.email?.toLowerCase();
         const lowerPrevName = activeCustomer.name?.toLowerCase();
         const updated = list.map((c) => {
@@ -199,6 +277,14 @@ export function SecuritySettingsView({
         setCachedStateValue("banc-admin:customers-v2", updated);
         syncKeyToDatabase("banc-admin:customers-v2", updated);
       }
+      // Written only after validation passes, so a rejected duplicate email never leaks
+      // into the stored session (which is what sign-in reads next).
+      writeStoredSession({
+        id: activeCustomer.id,
+        name: nextName,
+        email: nextEmail,
+        username: nextUser || nextEmail,
+      });
       setActiveCustomer({ id: activeCustomer.id, name: nextName, email: nextEmail });
       setProfileDirty(false);
     } catch {
@@ -442,6 +528,65 @@ export function SecuritySettingsView({
                 {profileSaved ? <CheckCircleIcon className="h-4 w-4" /> : <ShieldIcon className="h-4 w-4" />}
                 {profileSaved ? "Profile Saved" : "Save Profile"}
               </button>
+            </div>
+
+            <div className="mt-5 rounded-md border border-[#e2e7ec] bg-[#f8fafc] p-4">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#007db6]">
+                Sign-In Password
+              </p>
+              <p className="mt-0.5 text-[11.5px] text-[#5b6770]">
+                Choose a password of at least {MIN_PASSWORD_LENGTH} characters. It takes effect immediately
+                for online banking and mobile sign-in.
+              </p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Current password"
+                  aria-label="Current password"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={nextPassword}
+                  onChange={(e) => setNextPassword(e.target.value)}
+                  placeholder="New password"
+                  aria-label="New password"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmNextPassword}
+                  onChange={(e) => setConfirmNextPassword(e.target.value)}
+                  placeholder="Confirm new password"
+                  aria-label="Confirm new password"
+                  className="h-10 rounded-lg border border-[#c9d4dc] bg-white px-3 text-[12px] text-[#12242f] outline-none focus:border-[#007db6]"
+                />
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11.5px]">
+                  {passwordError ? (
+                    <span className="font-semibold text-[#b3261e]">{passwordError}</span>
+                  ) : passwordSaved ? (
+                    <span className="font-semibold text-[#16794a]">
+                      Password updated. Use it the next time you sign in.
+                    </span>
+                  ) : (
+                    <span className="text-[#5b6770]">Never share this password with anyone.</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={changePassword}
+                  className="rounded-full bg-[#001b2c] px-4 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#007db6]"
+                >
+                  {passwordSaved ? "Password Updated" : "Update Password"}
+                </button>
+              </div>
             </div>
           </div>
 

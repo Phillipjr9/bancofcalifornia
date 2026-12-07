@@ -1,4 +1,8 @@
-import { customerIdentityTokens, resolveActiveCustomer } from "./activeCustomer";
+import {
+  customerIdentityTokens,
+  identitiesMatch,
+  resolveCustomerIdentity,
+} from "./activeCustomer";
 import { getCachedStateValue, setCachedStateValue, syncKeyToDatabase } from "./dbSync";
 
 export type LinkedExternalAccountStatus = "Active" | "Pending Verification" | "Revoked";
@@ -25,31 +29,10 @@ export type LinkedExternalAccount = {
 
 export const EXTERNAL_ACCOUNTS_KEY = "boc-linked-external-accounts-v1";
 
-function readActiveCustomerMeta(): {
-  customerId?: string;
-  customerName?: string;
-  customerEmail?: string;
-  customerUsername?: string;
-} {
-  const active = resolveActiveCustomer();
-  if (active.id || active.email || active.username || active.name !== "Account Holder") {
-    return {
-      customerId: active.id ? String(active.id) : undefined,
-      customerName: active.name ? String(active.name) : undefined,
-      customerEmail: active.email ? String(active.email) : undefined,
-      customerUsername: active.username ? String(active.username) : undefined,
-    };
-  }
-  return {};
-}
-
-const same = (a?: string, b?: string): boolean =>
-  Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
-
 /**
- * Resolves the signed-in customer identity used for ownership. Falls back to the
- * stored session object when the directory has not hydrated yet, so a freshly
- * signed-in customer is never treated as an anonymous guest.
+ * The identity used for ownership of links, messages, PINs, and cards: the signed-in
+ * customer's directory record, reconciled with the stored session when the directory
+ * has not hydrated yet. Returns {} for a guest so nothing is claimed by accident.
  */
 function resolveOwnerIdentity(): {
   id?: string;
@@ -57,34 +40,7 @@ function resolveOwnerIdentity(): {
   email?: string;
   username?: string;
 } {
-  const meta = readActiveCustomerMeta();
-  if (meta.customerId || meta.customerEmail) {
-    return {
-      id: meta.customerId,
-      name: meta.customerName,
-      email: meta.customerEmail,
-      username: meta.customerUsername,
-    };
-  }
-
-  try {
-    const raw = window.localStorage.getItem("boc-active-customer");
-    if (raw) {
-      const session = JSON.parse(raw) as { id?: string; name?: string; email?: string; username?: string };
-      if (session && (session.id || session.email || session.username)) {
-        return {
-          id: session.id ? String(session.id) : undefined,
-          name: session.name ? String(session.name) : meta.customerName,
-          email: session.email ? String(session.email) : undefined,
-          username: session.username ? String(session.username) : undefined,
-        };
-      }
-    }
-  } catch {
-    /* storage unavailable — fall through to whatever the directory resolved */
-  }
-
-  return { name: meta.customerName, id: meta.customerId, email: meta.customerEmail, username: meta.customerUsername };
+  return resolveCustomerIdentity();
 }
 
 /** True when a stored external link belongs to the active customer. */
@@ -109,7 +65,10 @@ function isOwnedByActiveCustomer(
   // Pre-ownership links (and the holder name typed on the form) can differ from the
   // signed-in profile name, so fall back to the stored entity name.
   if (!account.customerId && !account.customerEmail && !account.customerUsername) {
-    return same(owner.name, account.accountHolder) || same(owner.name, account.customerName);
+    return (
+      identitiesMatch(owner, { name: account.accountHolder }) ||
+      identitiesMatch(owner, { name: account.customerName })
+    );
   }
   return false;
 }
