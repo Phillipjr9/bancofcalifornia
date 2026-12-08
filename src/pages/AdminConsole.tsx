@@ -263,6 +263,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   );
   const [adminReplyDraft, setAdminReplyDraft] = useState("");
   const [adminThreadKey, setAdminThreadKey] = useState<string>("");
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
 
   const [historyStart, setHistoryStart] = useState(() => {
     const d = new Date();
@@ -274,6 +275,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
   const [historyTargetCustomer, setHistoryTargetCustomer] = useState<string>("all");
   const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
+  const [historyConfirmed, setHistoryConfirmed] = useState(false);
   const [historyWireAmount, setHistoryWireAmount] = useState("");
   const [historyWireDate, setHistoryWireDate] = useState("");
   const [historyTargetBalance, setHistoryTargetBalance] = useState("");
@@ -347,6 +349,16 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setCustomerPasswordError("");
   }, [selectedCustomer?.id]);
 
+  // Nav links are filtered by permission, but a typed URL (#/admin/staff) reached the section
+  // anyway. Bounce it back to the overview and say why.
+  useEffect(() => {
+    if (!adminAuthed || !activeAdmin) return;
+    if (canAccess(section)) return;
+    notify(`${activeAdmin.role} does not have access to that section — showing Overview.`);
+    navigate(adminHref("overview"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, adminAuthed, activeAdmin, activeAdminId, staff]);
+
   const pendingCount =
     approvals.filter((a) => a.status === "pending").length +
     exceptions.filter((e) => e.decision === "pending").length;
@@ -377,6 +389,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const decideApproval = (id: string, decision: "approved" | "rejected") => {
     const item = approvals.find((a) => a.id === id);
     if (!item || item.status !== "pending") return;
+    // Dual control: whoever initiated the payment must not be the one who releases it.
+    const actor = activeAdmin?.name?.trim().toLowerCase();
+    if (decision === "approved" && actor && item.initiatedBy.trim().toLowerCase().startsWith(actor)) {
+      notify("Dual control: a payment cannot be approved by the administrator who initiated it.");
+      return;
+    }
     setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: decision } : a)));
     pushAudit(
       decision === "approved" ? "Payment approved" : "Payment rejected",
@@ -647,10 +665,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const publishRates = () => {
     setPublishedRates({ ...rates });
     pushAudit(
-      "Rate sheet published",
+      `Rate sheet published by ${activeAdmin?.name ?? "Super Admin"}`,
       `Savings ${rates.savings.toFixed(2)}% APY · CD ${rates.cd.toFixed(2)}% APY · Money Market ${rates.moneyMarket.toFixed(2)}% APY · LOC ${rates.loc.toFixed(2)}% APR · Card ${rates.card.toFixed(2)}% APR.`,
     );
-    notify("New rate sheet published to all channels.");
+    notify(
+      `Published: Savings ${rates.savings.toFixed(2)}% APY · CD ${rates.cd.toFixed(2)}% APY · Money Market ${rates.moneyMarket.toFixed(2)}% APY. Customer dashboards and Open Account show these now.`,
+    );
   };
 
   const ratesDirty = JSON.stringify(rates) !== JSON.stringify(publishedRates);
@@ -913,7 +933,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     const end = new Date(`${historyEnd}T12:00:00Z`);
     const now = new Date();
     const rangeDays = Math.round((+end - +start) / (1000 * 60 * 60 * 24));
-    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > now) {
+    // Compare by calendar day: "today" is a valid end date all day, but the date is parsed at
+    // noon UTC, which is still in the future for the first 12 hours of the UTC day.
+    const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    if (
+      Number.isNaN(+start) ||
+      Number.isNaN(+end) ||
+      start > end ||
+      Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) > todayUtc
+    ) {
       notify("Choose a valid date range ending today or earlier.");
       return;
     }
@@ -921,6 +949,23 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Maximum ledger injection range is 5 years (1,830 days).");
       return;
     }
+    // This rewrites ledger entries for real customers. Make the blast radius explicit and
+    // require a second click, since there is no undo in the console.
+    if (!historyConfirmed) {
+      const scope =
+        historyTargetCustomer === "all"
+          ? `EVERY customer's accounts (${adminAccounts.length} account${adminAccounts.length === 1 ? "" : "s"})`
+          : (() => {
+              const owner = customers.find((c) => c.id === historyTargetCustomer);
+              return owner ? `${owner.name}'s accounts` : "the selected accounts";
+            })();
+      setHistoryConfirmed(true);
+      notify(
+        `Confirm: this will ${historyReplaceExisting ? "replace existing entries and " : "add "}generate transactions for ${scope} from ${historyStart} to ${historyEnd}. Click Generate again to proceed.`,
+      );
+      return;
+    }
+    setHistoryConfirmed(false);
     // Scope to one relationship unless "all" was chosen explicitly — otherwise a Super Admin
     // generating history for one customer rewrites every other customer's ledger too.
     const customerScoped =
@@ -1097,11 +1142,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       return;
     }
     const signed = adjustDirection === "credit" ? amt : -amt;
+    if (signed < 0 && adjustingAccount.kind === "deposit" && amt > adjustingAccount.balance) {
+      notify(
+        `A debit of ${formatCurrency(amt)} would overdraw ${adjustingAccount.name} (balance ${formatCurrency(adjustingAccount.balance)}). Reduce the amount.`,
+      );
+      return;
+    }
     const memo = adjustMemo.trim() || (adjustDirection === "credit" ? "Account credit posting" : "Account debit posting");
     setAdminAccounts((prev) =>
       prev.map((a) =>
         a.id === adjustingAccount.id
-          ? { ...a, balance: Math.max(0, a.balance + signed), available: Math.max(0, a.available + signed) }
+          ? {
+              ...a,
+              balance: a.balance + signed,
+              available: a.kind === "deposit" ? Math.max(0, a.available + signed) : a.available + signed,
+            }
           : a,
       ),
     );
@@ -1181,6 +1236,20 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       "warning",
     );
     notify(`Transaction ${tx.reference} deleted and account balance synced.`);
+  };
+
+  const assignCardOwner = (id: string, customerId: string) => {
+    if (!customerId) return;
+    const card = cards.find((c) => c.id === id);
+    const owner = customers.find((c) => c.id === customerId);
+    if (!card || !owner) return;
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, customerId: owner.id } : c)));
+    pushAudit(
+      "Card owner assigned",
+      `•••• ${card.last4} (${card.holder}) assigned to ${owner.name} (${owner.id})${card.customerId ? `, previously ${card.customerId}` : ""}.`,
+      "warning",
+    );
+    notify(`•••• ${card.last4} now appears in ${owner.name}'s dashboard.`);
   };
 
   const saveCardLimit = (id: string) => {
@@ -1272,9 +1341,50 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const updateStaffRole = (id: string, role: AdminStaff["role"]) => {
     const member = staff.find((s) => s.id === id);
     if (!member || member.role === role) return;
-    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, role } : s)));
-    pushAudit("Staff role changed", `${member.name} role updated from ${member.role} to ${role}.`);
+    if (member.id === activeAdmin?.id) {
+      notify("You cannot change your own role. Ask another Super Admin.");
+      return;
+    }
+    if (member.role === "System Admin" && role !== "System Admin") {
+      notify("Super Admin access cannot be downgraded from the console.");
+      return;
+    }
+    // A role change must not silently widen access: keep the sections this admin was
+    // provisioned with and only fall back to the role template when they had none.
+    const nextPermissions = member.permissions?.length
+      ? member.permissions
+      : DEFAULT_PERMS_BY_ROLE[role as Exclude<AdminStaff["role"], "System Admin">] ?? [];
+    setStaff((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, role, permissions: nextPermissions } : s)),
+    );
+    pushAudit(
+      "Staff role changed",
+      `${member.name} role updated from ${member.role} to ${role}. Sections: ${nextPermissions.join(", ") || "overview only"}.`,
+    );
     notify(`${member.name} is now ${role}.`);
+  };
+
+  const toggleStaffPermission = (id: string, permission: AdminSection) => {
+    const member = staff.find((s) => s.id === id);
+    if (!member || member.role === "System Admin") return;
+    if (member.id === activeAdmin?.id) {
+      notify("You cannot change your own permissions.");
+      return;
+    }
+    const current =
+      member.permissions ??
+      DEFAULT_PERMS_BY_ROLE[member.role as Exclude<AdminStaff["role"], "System Admin">] ??
+      [];
+    const nextPermissions = current.includes(permission)
+      ? current.filter((p) => p !== permission)
+      : [...current, permission];
+    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, permissions: nextPermissions } : s)));
+    pushAudit(
+      "Staff permissions changed",
+      `${member.name} ${current.includes(permission) ? "lost" : "gained"} access to ${permission}. Now: ${nextPermissions.join(", ") || "overview only"}.`,
+      "warning",
+    );
+    notify(`${member.name} can ${current.includes(permission) ? "no longer" : "now"} open ${permission}.`);
   };
 
   const exportAuditCsv = () => {
@@ -1566,10 +1676,11 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     }
     const latestStaff = readDemoState("staff-v2", ADMIN_STAFF);
     const q = loginUser.trim().toLowerCase();
+    const typedPass = loginPass.replace(/[\r\n]+/g, "").trim();
     const matched = latestStaff.find(
       (s) =>
-        (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
-        s.password === loginPass,
+        (s.username?.trim().toLowerCase() === q || s.email?.trim().toLowerCase() === q) &&
+        (s.password ?? "").replace(/[\r\n]+/g, "").trim() === typedPass,
     );
     if (!matched) {
       setLoginError("Invalid administrator User ID or password.");
@@ -1589,6 +1700,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setLoginUser("");
     setLoginPass("");
   };
+
+  // If the signed-in administrator is disabled elsewhere (another tab / another Super Admin),
+  // drop the session instead of leaving them with a live console.
+  useEffect(() => {
+    if (!adminAuthed || !activeAdmin) return;
+    if (activeAdmin.status === "Offline") {
+      setAdminAuthed(false);
+      try {
+        window.localStorage.removeItem("banc-admin:authed");
+      } catch {
+        /* ignore */
+      }
+      setLoginError("Your administrator access was disabled. Contact a Super Admin.");
+    }
+  }, [adminAuthed, activeAdmin]);
 
   const handleAdminSignOut = () => {
     setAdminAuthed(false);
@@ -2675,9 +2801,32 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-3">
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-[14px] font-bold text-[#12242f]">{c.holder}</p>
                             <p className="text-[11.5px] text-[#7a8894]">{c.role}</p>
+                            {/* Cards without an owner never appear on any customer's dashboard —
+                                surface that instead of leaving it silently orphaned. */}
+                            <p className="mt-0.5 text-[10.5px] font-semibold text-[#51606c]">
+                              {(() => {
+                                const owner = customers.find((x) => x.id === c.customerId);
+                                return owner ? `Owner · ${owner.name} (${owner.id})` : "⚠ No owner assigned — not visible to any customer";
+                              })()}
+                            </p>
+                            {c.customerId || customers.length === 0 ? null : (
+                              <select
+                                value=""
+                                onChange={(e) => assignCardOwner(c.id, e.target.value)}
+                                aria-label={`Assign owner for card ${c.last4}`}
+                                className="mt-1 rounded-lg border border-[#d5dde3] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#12242f]"
+                              >
+                                <option value="">Assign to customer…</option>
+                                {customers.map((cust) => (
+                                  <option key={cust.id} value={cust.id}>
+                                    {cust.name} ({cust.id})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                           <span className="rounded-md bg-[#001b2c] px-2 py-1 font-mono text-[10.5px] font-bold text-white">
                             •••• {c.last4}
@@ -3054,13 +3203,64 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           <td className="px-4 py-3.5"><Badge tone={member.status === "Online" ? "green" : member.status === "Away" ? "amber" : "gray"}>{member.status}</Badge></td>
                           <td className="px-5 py-3.5 text-right">
                             {member.role === "System Admin" ? <Badge tone="navy">Protected</Badge> : (
-                              <button type="button" onClick={() => toggleStaffStatus(member.id)} className={`rounded-full px-3 py-1.5 text-[10.5px] font-bold ${member.status === "Offline" ? "bg-[#e9f7ef] text-[#1e7b45]" : "border border-[#e05252] text-[#b3261e]"}`}>
-                                {member.status === "Offline" ? "Enable" : "Disable"}
-                              </button>
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStaffId(editingStaffId === member.id ? null : member.id)}
+                                  aria-expanded={editingStaffId === member.id}
+                                  className="rounded-full border border-[#cdd7de] px-3 py-1.5 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                                >
+                                  Permissions
+                                </button>
+                                <button type="button" onClick={() => toggleStaffStatus(member.id)} className={`rounded-full px-3 py-1.5 text-[10.5px] font-bold ${member.status === "Offline" ? "bg-[#e9f7ef] text-[#1e7b45]" : "border border-[#e05252] text-[#b3261e]"}`}>
+                                  {member.status === "Offline" ? "Enable" : "Disable"}
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
                       ))}
+                      {filteredStaff.map((member) => {
+                        if (member.role === "System Admin" || editingStaffId !== member.id) return null;
+                        const current =
+                          member.permissions ??
+                          DEFAULT_PERMS_BY_ROLE[member.role as Exclude<AdminStaff["role"], "System Admin">] ??
+                          [];
+                        return (
+                          <tr key={`${member.id}-perms`} className="bg-[#fbfcfd]">
+                            <td colSpan={6} className="px-5 py-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#51606c]">
+                                  Console sections for {member.name}
+                                </p>
+                                <p className="text-[10.5px] text-[#7a8894]">
+                                  Changing the role keeps the sections chosen here. Disabling an admin ends their session.
+                                </p>
+                              </div>
+                              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                                {LIMITED_ADMIN_PERMISSIONS.map((perm) => {
+                                  const checked = current.includes(perm.id);
+                                  return (
+                                    <button
+                                      key={perm.id}
+                                      type="button"
+                                      onClick={() => toggleStaffPermission(member.id, perm.id)}
+                                      aria-pressed={checked}
+                                      className={`rounded-full px-3 py-1 text-[10.5px] font-bold transition-colors ${
+                                        checked
+                                          ? "bg-[#001b2c] text-white hover:bg-[#0b3450]"
+                                          : "border border-[#d5dde3] bg-white text-[#51606c] hover:border-[#007db6] hover:text-[#007db6]"
+                                      }`}
+                                    >
+                                      {perm.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -3223,6 +3423,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                         onChange={(e) => {
                           setHistoryTargetCustomer(e.target.value);
                           setHistoryTargetAccount("all");
+                          setHistoryConfirmed(false);
                         }}
                         className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
                       >
@@ -3238,7 +3439,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       Target account
                       <select
                         value={historyTargetAccount}
-                        onChange={(e) => setHistoryTargetAccount(e.target.value)}
+                        onChange={(e) => {
+                          setHistoryTargetAccount(e.target.value);
+                          setHistoryConfirmed(false);
+                        }}
                         className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
                       >
                         <option value="all">
@@ -3280,7 +3484,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       disabled={!isSuperAdmin}
                       className="h-[38px] rounded-full bg-[#007db6] px-4 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      Generate history
+                      {historyConfirmed ? "Confirm — generate" : "Generate history"}
                     </button>
                   </div>
                   <div className="mt-3 grid items-end gap-3 border-t border-[#eef2f5] pt-3 md:grid-cols-2 xl:grid-cols-4">

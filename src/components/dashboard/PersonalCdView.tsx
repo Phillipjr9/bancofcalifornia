@@ -1,3 +1,4 @@
+import { readPublishedRates } from "../../lib/rates";
 import { useEffect, useMemo, useState } from "react";
 import {
   formatCurrency,
@@ -43,7 +44,7 @@ export function PersonalCdView({
     };
   }, []);
 
-  const apy = account.apy ?? 4.1;
+  const apy = account.apy ?? readPublishedRates().cd;
 
   const termMetrics = useMemo(() => {
     const now = Date.now();

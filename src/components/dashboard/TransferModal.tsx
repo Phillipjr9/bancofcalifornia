@@ -55,6 +55,12 @@ export type TransferPayload = {
 
 type TransferEndpointChoice = AccountId | `ext:${string}`;
 
+/** An administrator-frozen account must not be used as a source until it is reopened. */
+function frozenSourceError(account: { status?: string; shortName?: string }): string | null {
+  if (account.status !== "Frozen") return null;
+  return `${account.shortName ?? "This account"} is frozen by Banc of California and cannot send funds. Call 877-770-BANC (2262) if you did not expect this.`;
+}
+
 function isExternalChoice(choice: string): choice is `ext:${string}` {
   return choice.startsWith("ext:");
 }
@@ -225,6 +231,14 @@ export function TransferModal({
         return;
       }
 
+      if (source.kind === "internal") {
+        const frozen = frozenSourceError(source.account);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
+      }
+
       if (source.kind === "internal" && parsedAmount > source.account.available) {
         setError(`Amount exceeds available funds (${formatCurrency(source.account.available)}).`);
         return;
@@ -273,6 +287,13 @@ export function TransferModal({
         return;
       }
       const src = accounts.find((a) => a.id === modal.accountId);
+      if (src) {
+        const frozen = frozenSourceError(src);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
+      }
       if (src && parsedAmount > src.available) {
         setError(`Exceeds available checking balance (${formatCurrency(src.available)}).`);
         return;
@@ -320,6 +341,13 @@ export function TransferModal({
         return;
       }
       const src = accounts.find((a) => a.id === modal.accountId);
+      if (src) {
+        const frozen = frozenSourceError(src);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
+      }
       if (src && parsedAmount > src.available) {
         setError(`Exceeds available operating balance (${formatCurrency(src.available)}).`);
         return;
@@ -387,6 +415,13 @@ export function TransferModal({
       if (!src) {
         setError("Open or fund a deposit account first to submit a payment.");
         return;
+      }
+      {
+        const frozen = frozenSourceError(src);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
       }
       if (parsedAmount > src.available) {
         setError(`Exceeds available funds in ${src.shortName} (${formatCurrency(src.available)}).`);

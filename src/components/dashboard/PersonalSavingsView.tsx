@@ -1,3 +1,4 @@
+import { readPublishedRates } from "../../lib/rates";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   formatCurrency,
@@ -76,7 +77,7 @@ export function PersonalSavingsView({
     }
   };
 
-  const apy = account.apy ?? 3.85;
+  const apy = account.apy ?? readPublishedRates().savings;
   const monthlyRate = apy / 100 / 12;
 
   // Compound interest projection

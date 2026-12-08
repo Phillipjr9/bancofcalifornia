@@ -1,3 +1,4 @@
+import { readPublishedRates } from "../../lib/rates";
 import { useEffect, useState } from "react";
 import {
   formatCurrency,
@@ -64,7 +65,7 @@ export function BusinessSavingsView({
     }
   };
 
-  const apy = account.apy ?? 4.15;
+  const apy = account.apy ?? readPublishedRates().moneyMarket;
   const estAnnualYield = Math.max(0, account.balance) * (apy / 100);
   const estMonthlyYield = estAnnualYield / 12;
 

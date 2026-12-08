@@ -349,6 +349,15 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   const executeTransfer = (payload: TransferPayload) => {
     // Second line of defence: the modal and the bill-pay/deposit flows check the hold
     // themselves, but a hold applied in another tab must never move money either.
+    // A frozen source account is refused here too, not only in the modal that opened the flow.
+    const sourceAccount = allAccounts.find((a) => a.id === payload.fromId);
+    if (sourceAccount && sourceAccount.status === "Frozen" && payload.method !== "Mobile Deposit") {
+      setTransferHoldNotice(
+        `${sourceAccount.shortName} is frozen by Banc of California and cannot send funds. Call 877-770-BANC (2262) if you did not expect this.`,
+      );
+      setModal(null);
+      return;
+    }
     const hold = getActiveTransferRestriction();
     if (hold.restricted && payload.method !== "Mobile Deposit") {
       setTransferRestriction(hold);
