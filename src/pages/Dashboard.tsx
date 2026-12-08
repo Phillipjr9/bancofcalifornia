@@ -20,7 +20,11 @@ import {
   TransferIcon,
   UploadIcon,
 } from "../components/dashboard/DashboardIcons";
-import { loadSecureMessages, MessagesDrawer, SECURE_MESSAGES_KEY } from "../components/dashboard/MessagesDrawer";
+import {
+  countThreadMessages,
+  MessagesDrawer,
+  SECURE_MESSAGES_KEY,
+} from "../components/dashboard/MessagesDrawer";
 import { MobileApp } from "../components/dashboard/mobile/MobileApp";
 import { OverviewView } from "../components/dashboard/OverviewView";
 import { PersonalCdView } from "../components/dashboard/PersonalCdView";
@@ -192,9 +196,8 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   );
   const [transferHoldNotice, setTransferHoldNotice] = useState<string | null>(null);
   const [hydratingInitial, setHydratingInitial] = useState<boolean>(() => !hasHydrationAttempted());
-  const [messageCount, setMessageCount] = useState<number>(() =>
-    loadSecureMessages().filter((m) => m.id !== "m-welcome").length,
-  );
+  // Counted from the customer's own thread only — another customer's messages never add to it.
+  const [messageCount, setMessageCount] = useState<number>(() => countThreadMessages());
   const signInTimeLabel = useMemo(
     () => new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
     [],
@@ -220,10 +223,10 @@ export function Dashboard({ section }: { section: DashboardSection }) {
       setTransferRestriction(getActiveTransferRestriction());
       setAllAccounts(loadStored(ACCOUNTS_KEY, [] as AccountRecord[]));
       setAllTransactions(loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]));
-      setMessageCount(loadSecureMessages().filter((m) => m.id !== "m-welcome").length);
+      setMessageCount(countThreadMessages());
     };
     const syncMsgs = () => {
-      setMessageCount(loadSecureMessages().filter((m) => m.id !== "m-welcome").length);
+      setMessageCount(countThreadMessages());
     };
     if (!hasHydrationAttempted()) {
       void hydrateFromDatabase().finally(() => {

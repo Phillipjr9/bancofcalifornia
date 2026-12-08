@@ -262,6 +262,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     loadSecureMessages({ all: true }),
   );
   const [adminReplyDraft, setAdminReplyDraft] = useState("");
+  const [adminThreadKey, setAdminThreadKey] = useState<string>("");
 
   const [historyStart, setHistoryStart] = useState(() => {
     const d = new Date();
@@ -271,6 +272,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [historyEnd, setHistoryEnd] = useState(() => localIsoDate());
   const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("daily");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
+  const [historyTargetCustomer, setHistoryTargetCustomer] = useState<string>("all");
   const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
   const [historyWireAmount, setHistoryWireAmount] = useState("");
   const [historyWireDate, setHistoryWireDate] = useState("");
@@ -582,10 +584,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const createExternalAccountAdmin = () => {
     if (!isSuperAdmin) return;
-    const matchedCustomer =
-      customers.find((c) => c.id === newExternalLink.customerId) ?? customers[0];
+    const matchedCustomer = customers.find((c) => c.id === newExternalLink.customerId);
     if (!matchedCustomer) {
-      notify("Create a customer profile first — an external account must be linked to a customer.");
+      notify(
+        customers.length === 0
+          ? "Create a customer profile first — an external account must be linked to a customer."
+          : "Choose the customer this external account belongs to.",
+      );
       return;
     }
     const holder =
@@ -687,7 +692,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     const id = `CUS-${nextIdNumber}`;
     const chosenTemplates = ACCOUNT_TEMPLATES.filter((t) => selectedNewAccountKeys.includes(t.key));
     const provisionedAccounts: AccountRecord[] = chosenTemplates.map((tpl, idx) => ({
-      id: `admin-${Date.now()}-${idx}` as AccountRecord["id"],
+      // The customer id is part of the account id: account ids are global keys in the ledger and
+      // the customer dashboard routes by id, so two customers sharing "admin-<ts>-0" would show
+      // each other's activity.
+      id: `admin-${id.toLowerCase()}-${idx}-${Date.now()}` as AccountRecord["id"],
       group: tpl.group,
       kind: tpl.kind,
       name: tpl.name,
@@ -855,7 +863,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         c.email.trim().toLowerCase() === ownerTrimmed.toLowerCase() ||
         c.id.toLowerCase() === ownerTrimmed.toLowerCase(),
     );
-    const id = `admin-${Date.now()}`;
+    // Owner id in the account id keeps account keys unique across customers (see createCustomer).
+    const id = `admin-${(matchedCust?.id ?? "unassigned").toLowerCase()}-${Date.now()}`;
     const account: AccountRecord = {
       id: id as AccountRecord["id"],
       group: newAccount.kind === "loan" ? "business" : "personal",
@@ -912,10 +921,22 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Maximum ledger injection range is 5 years (1,830 days).");
       return;
     }
+    // Scope to one relationship unless "all" was chosen explicitly — otherwise a Super Admin
+    // generating history for one customer rewrites every other customer's ledger too.
+    const customerScoped =
+      historyTargetCustomer === "all"
+        ? adminAccounts
+        : adminAccounts.filter((a) => {
+            const owner = customers.find((c) => c.id === historyTargetCustomer);
+            if (!owner) return false;
+            if (a.customerId) return a.customerId === owner.id;
+            if (a.ownerEmail) return a.ownerEmail.trim().toLowerCase() === owner.email.trim().toLowerCase();
+            return a.entityName?.trim().toLowerCase() === owner.name.trim().toLowerCase();
+          });
     const pool =
       historyTargetAccount === "all"
-        ? adminAccounts
-        : adminAccounts.filter((a) => a.id === historyTargetAccount);
+        ? customerScoped
+        : customerScoped.filter((a) => a.id === historyTargetAccount);
     const eligible = pool.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
     if (eligible.length === 0) {
       notify("No eligible account was open on or before the selected end date.");
@@ -1183,9 +1204,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter holder name, role, and a cap of at least $500.");
       return;
     }
-    const matchedCust = customers.find((c) => c.id === newCard.customerId) ?? customers[0];
+    // Never default to "the first customer": with more than one profile that hands the card to
+    // the wrong person and drops it off the intended customer's dashboard.
+    const matchedCust = customers.find((c) => c.id === newCard.customerId);
     if (!matchedCust) {
-      notify("Create a customer profile first — an employee card must belong to a customer.");
+      notify(
+        customers.length === 0
+          ? "Create a customer profile first — an employee card must belong to a customer."
+          : "Choose the customer this card belongs to.",
+      );
       return;
     }
     const last4 = String(Math.floor(1000 + Math.random() * 9000));
@@ -1377,6 +1404,72 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       return `${ext.bank} ${ext.accountHolder} ${ext.routingNumber} ${ext.last4} ${ext.accountNumber ?? ""} ${ext.nickname ?? ""} ${ext.customerName ?? ""} ${ext.customerEmail ?? ""} ${ext.customerId ?? ""}`.toLowerCase().includes(q);
     });
   }, [externalLinks, query, externalStatusFilter]);
+
+  type SupportThread = {
+    key: string;
+    name: string;
+    customerId?: string;
+    customerEmail?: string;
+    customerName?: string;
+    messages: SecureMessage[];
+    lastMessage: SecureMessage;
+    unanswered: number;
+  };
+
+  // Group the flat message log into one thread per customer. Older messages carry only the
+  // email key (`email:<addr>`) or a display name, so the key is normalised the same way the
+  // customer-side filter reads them.
+  const adminThreads = useMemo<SupportThread[]>(() => {
+    const byKey = new Map<string, SupportThread>();
+    for (const msg of adminMessages) {
+      const rawId = msg.customerId?.trim().toLowerCase() ?? "";
+      const emailFromKey = rawId.startsWith("email:") ? rawId.slice(6) : "";
+      const person =
+        customers.find((c) => c.id && c.id.trim().toLowerCase() === rawId) ??
+        customers.find((c) => c.email && emailFromKey && c.email.trim().toLowerCase() === emailFromKey) ??
+        customers.find(
+          (c) =>
+            msg.customerName &&
+            c.name.trim().toLowerCase() === msg.customerName.trim().toLowerCase(),
+        );
+      const key = rawId || `name:${(msg.customerName ?? "unlinked").trim().toLowerCase()}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.messages.push(msg);
+        existing.lastMessage = msg;
+      } else {
+        byKey.set(key, {
+          key,
+          name: person?.name ?? msg.customerName ?? "Unknown customer",
+          customerId: msg.customerId,
+          customerEmail: person?.email ?? (emailFromKey || undefined),
+          customerName: msg.customerName ?? person?.name,
+          messages: [msg],
+          lastMessage: msg,
+          unanswered: 0,
+        });
+      }
+    }
+    const threads = Array.from(byKey.values());
+    for (const thread of threads) {
+      // Count customer messages that arrived after our last reply.
+      const lastTeamIdx = thread.messages.map((m) => m.from).lastIndexOf("team");
+      thread.unanswered = thread.messages
+        .slice(lastTeamIdx + 1)
+        .filter((m) => m.from === "you").length;
+    }
+    return threads.sort((a, b) => a.name.localeCompare(b.name));
+  }, [adminMessages, customers]);
+
+  useEffect(() => {
+    if (adminThreads.length === 0) {
+      if (adminThreadKey) setAdminThreadKey("");
+      return;
+    }
+    if (!adminThreads.some((t) => t.key === adminThreadKey)) {
+      setAdminThreadKey(adminThreads[0].key);
+    }
+  }, [adminThreads, adminThreadKey]);
 
   const totalDeposits = useMemo(
     () => adminAccounts.filter((a) => a.kind === "deposit").reduce((s, a) => s + a.balance, 0),
@@ -2179,7 +2272,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   </div>
                 )}
 
-                {/* Customer Secure Servicing Inbox */}
+                {/* Customer Secure Servicing Inbox — one thread per customer */}
                 <div className="mt-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2187,81 +2280,146 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                         Client Servicing Inbox
                       </p>
                       <h3 className="mt-0.5 font-display text-[15px] font-bold text-[#12242f]">
-                        Secure Customer Messages ({adminMessages.length})
+                        1:1 support threads ({adminThreads.length})
                       </h3>
+                      <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                        Each customer has a private thread. Replies go back to that customer’s inbox — never to another customer.
+                      </p>
                     </div>
                     <span className="rounded-full bg-[#e9f7ef] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e7b45]">
                       Synced live across devices
                     </span>
                   </div>
-                  <div className="mt-4 max-h-64 space-y-2.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-4">
-                    {adminMessages.map((msg) => (
-                      <div
-                        key={msg.id}
-                        className={`rounded-lg border px-3.5 py-2.5 text-[12.5px] ${
-                          msg.from === "you"
-                            ? "border-[#cbe4f5] bg-[#eef7fc]"
-                            : "border-[#e2e7ec] bg-white"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#51606c]">
-                          <span>
-                            {msg.from === "you" ? `${msg.author} (Customer)` : msg.author}
-                          </span>
-                          <span className="text-[#7a8894]">{msg.time}</span>
-                        </div>
-                        <p className="mt-1 text-[#12242f]">{msg.body}</p>
+
+                  {adminThreads.length === 0 ? (
+                    <p className="mt-4 rounded-xl border border-[#eef1f4] bg-[#f8fafc] px-4 py-6 text-center text-[12px] text-[#7a8894]">
+                      No customer messages yet. Threads appear here as soon as a customer writes from their dashboard.
+                    </p>
+                  ) : (
+                    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)]">
+                      {/* Thread list */}
+                      <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-2">
+                        {adminThreads.map((thread) => (
+                          <button
+                            key={thread.key}
+                            type="button"
+                            onClick={() => setAdminThreadKey(thread.key)}
+                            className={`block w-full rounded-lg px-3 py-2 text-left transition-colors ${
+                              adminThreadKey === thread.key
+                                ? "bg-white shadow-[0_1px_3px_rgba(1,26,41,0.08)] ring-1 ring-[#007db6]/30"
+                                : "hover:bg-white/70"
+                            }`}
+                          >
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="truncate text-[12.5px] font-bold text-[#12242f]">{thread.name}</span>
+                              {thread.unanswered > 0 && (
+                                <span className="shrink-0 rounded-full bg-[#e2711d] px-1.5 py-0.5 text-[9.5px] font-extrabold text-white">
+                                  {thread.unanswered}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[10.5px] text-[#7a8894]">
+                              {thread.lastMessage.body}
+                            </span>
+                            <span className="mt-0.5 block text-[10px] text-[#9aa8b2]">{thread.lastMessage.time}</span>
+                          </button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                  <form
-                    className="mt-3 flex flex-wrap gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const text = adminReplyDraft.trim();
-                      if (!text) return;
-                      const allExisting = loadSecureMessages({ all: true });
-                      const lastCustomerMsg = [...allExisting].reverse().find((m) => m.customerId);
-                      const targetCustomerId = lastCustomerMsg?.customerId ?? customers[0]?.id;
-                      const targetCustomerName = lastCustomerMsg?.customerName ?? customers[0]?.name;
-                      const reply: SecureMessage = {
-                        id: `m-admin-${Date.now()}`,
-                        from: "team",
-                        author: `${activeAdmin?.name ?? "Banc Support Team"} · Client Services`,
-                        time: `Today · ${new Date().toLocaleTimeString("en-US", {
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}`,
-                        body: text,
-                        customerId: targetCustomerId,
-                        customerName: targetCustomerName,
-                      };
-                      const nextMsgs = [...allExisting, reply];
-                      setAdminMessages(nextMsgs);
-                      if (setCachedStateValue(SECURE_MESSAGES_KEY, nextMsgs) || hasHydrationAttempted()) {
-                        syncKeyToDatabase(SECURE_MESSAGES_KEY, nextMsgs);
-                      }
-                      window.dispatchEvent(new Event("boc-messages-updated"));
-                      setAdminReplyDraft("");
-                      pushAudit("Secure message sent", `Replied to customer servicing thread: "${text.slice(0, 60)}"`);
-                      notify("Secure servicing reply delivered to customer inbox.");
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={adminReplyDraft}
-                      onChange={(e) => setAdminReplyDraft(e.target.value)}
-                      placeholder="Send a secure servicing reply to the customer's dashboard inbox…"
-                      className="min-w-[220px] flex-1 rounded-lg border border-[#d5dde3] px-3.5 py-2 text-[12.5px] text-[#12242f] outline-none focus:border-[#007db6]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!adminReplyDraft.trim()}
-                      className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Send Reply
-                    </button>
-                  </form>
+
+                      {/* Selected thread */}
+                      <div className="min-w-0">
+                        {(() => {
+                          const thread = adminThreads.find((t) => t.key === adminThreadKey) ?? adminThreads[0];
+                          if (!thread) return null;
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#f8fafc] px-3 py-2">
+                                <div className="min-w-0">
+                                  <p className="truncate text-[12.5px] font-bold text-[#12242f]">{thread.name}</p>
+                                  <p className="truncate text-[10.5px] text-[#7a8894]">
+                                    {thread.customerEmail ?? thread.customerId ?? "Unlinked profile"}
+                                    {thread.customerId ? ` · ${thread.customerId}` : ""}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#51606c] ring-1 ring-[#e2e7ec]">
+                                  {thread.messages.length} message{thread.messages.length === 1 ? "" : "s"}
+                                </span>
+                              </div>
+                              <div className="mt-2.5 max-h-64 space-y-2.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-4">
+                                {thread.messages.map((msg) => (
+                                  <div
+                                    key={msg.id}
+                                    className={`rounded-lg border px-3.5 py-2.5 text-[12.5px] ${
+                                      msg.from === "you"
+                                        ? "border-[#cbe4f5] bg-[#eef7fc]"
+                                        : "border-[#e2e7ec] bg-white"
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#51606c]">
+                                      <span>{msg.from === "you" ? `${msg.author} (Customer)` : msg.author}</span>
+                                      <span className="text-[#7a8894]">{msg.time}</span>
+                                    </div>
+                                    <p className="mt-1 text-[#12242f]">{msg.body}</p>
+                                  </div>
+                                ))}
+                              </div>
+                              <form
+                                className="mt-3 flex flex-wrap gap-2"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const text = adminReplyDraft.trim();
+                                  if (!text) return;
+                                  // Reply straight back into the selected thread, so the customer
+                                  // who asked always receives it.
+                                  const allExisting = loadSecureMessages({ all: true });
+                                  const reply: SecureMessage = {
+                                    id: `m-admin-${Date.now()}`,
+                                    from: "team",
+                                    author: `${activeAdmin?.name ?? "Banc Support Team"} · Client Services`,
+                                    time: `Today · ${new Date().toLocaleTimeString("en-US", {
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                    })}`,
+                                    body: text,
+                                    customerId: thread.customerId,
+                                    customerName: thread.customerName ?? thread.name,
+                                  };
+                                  const nextMsgs = [...allExisting, reply];
+                                  setAdminMessages(nextMsgs);
+                                  if (setCachedStateValue(SECURE_MESSAGES_KEY, nextMsgs) || hasHydrationAttempted()) {
+                                    syncKeyToDatabase(SECURE_MESSAGES_KEY, nextMsgs);
+                                  }
+                                  window.dispatchEvent(new Event("boc-messages-updated"));
+                                  setAdminReplyDraft("");
+                                  pushAudit(
+                                    "Secure message sent",
+                                    `Replied to ${thread.name}${thread.customerId ? ` (${thread.customerId})` : ""}: "${text.slice(0, 60)}"`,
+                                  );
+                                  notify(`Reply delivered to ${thread.name}'s inbox.`);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  value={adminReplyDraft}
+                                  onChange={(e) => setAdminReplyDraft(e.target.value)}
+                                  placeholder={`Reply to ${thread.name}…`}
+                                  aria-label={`Reply to ${thread.name}`}
+                                  className="min-w-[220px] flex-1 rounded-lg border border-[#d5dde3] px-3.5 py-2 text-[12.5px] text-[#12242f] outline-none focus:border-[#007db6]"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={!adminReplyDraft.trim()}
+                                  className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  Send Reply
+                                </button>
+                              </form>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -2415,10 +2573,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           }}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]"
                         >
-                          <option value="">
-                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
-                          </option>
-                          {customers.slice(1).map((c) => (
+                          <option value="">{customers.length === 0 ? "No customers yet" : "Select a customer…"}</option>
+                          {customers.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name} ({c.id})
                             </option>
@@ -3060,12 +3216,48 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     </div>
                   </div>
                   <div className="mt-4 grid items-end gap-3 md:grid-cols-2 xl:grid-cols-6">
-                    <label className="text-[11.5px] font-semibold text-[#51606c]">Target account
-                      <select value={historyTargetAccount} onChange={(e) => setHistoryTargetAccount(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15">
-                        <option value="all">All eligible accounts</option>
-                        {adminAccounts.map((a) => (
-                          <option key={a.id} value={a.id}>{a.shortName} ({a.mask})</option>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">
+                      Customer
+                      <select
+                        value={historyTargetCustomer}
+                        onChange={(e) => {
+                          setHistoryTargetCustomer(e.target.value);
+                          setHistoryTargetAccount("all");
+                        }}
+                        className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                      >
+                        <option value="all">All customers</option>
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.id})
+                          </option>
                         ))}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">
+                      Target account
+                      <select
+                        value={historyTargetAccount}
+                        onChange={(e) => setHistoryTargetAccount(e.target.value)}
+                        className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                      >
+                        <option value="all">
+                          {historyTargetCustomer === "all" ? "All eligible accounts" : "All of this customer’s accounts"}
+                        </option>
+                        {adminAccounts
+                          .filter((a) => {
+                            if (historyTargetCustomer === "all") return true;
+                            const owner = customers.find((c) => c.id === historyTargetCustomer);
+                            if (!owner) return false;
+                            if (a.customerId) return a.customerId === owner.id;
+                            if (a.ownerEmail) return a.ownerEmail.trim().toLowerCase() === owner.email.trim().toLowerCase();
+                            return a.entityName?.trim().toLowerCase() === owner.name.trim().toLowerCase();
+                          })
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.shortName} ({a.mask})
+                            </option>
+                          ))}
                       </select>
                     </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Start date
@@ -3477,10 +3669,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           }}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
                         >
-                          <option value="">
-                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
-                          </option>
-                          {customers.slice(1).map((c) => (
+                          <option value="">{customers.length === 0 ? "No customers yet" : "Select a customer…"}</option>
+                          {customers.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name} ({c.id})
                             </option>
@@ -3503,7 +3693,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           type="text"
                           value={newExternalLink.accountHolder}
                           onChange={(e) => setNewExternalLink({ ...newExternalLink, accountHolder: e.target.value })}
-                          placeholder={customers[0]?.name || "Account holder full name"}
+                          placeholder="Account holder full name"
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
                         />
                       </label>
@@ -3605,7 +3795,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     <tbody className="divide-y divide-[#f0f3f6]">
                       {filteredExternalLinks.map((ext) => {
                         const ownerName = ext.customerName || ext.accountHolder || customers[0]?.name || "Account Holder";
-                        const ownerSub = ext.customerEmail || ext.customerId || customers[0]?.email || "Primary relationship";
+                        const ownerSub =
+                          ext.customerEmail || ext.customerId || "Unlinked · assign an owner";
                         return (
                           <tr key={ext.id} className="transition-colors hover:bg-[#f7fbfe]">
                             <td className="px-5 py-3.5">
