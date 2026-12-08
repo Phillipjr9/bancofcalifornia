@@ -13,6 +13,7 @@ import {
   normalizePassword,
   writeStoredSession,
 } from "../lib/activeCustomer";
+import { findCustomerAccessRecord } from "../lib/accessRestrictions";
 import { navigate } from "../lib/router";
 import {
   ArrowRight,
@@ -198,8 +199,25 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
     }
 
     if (signedInCustomer.status === "Restricted") {
+      // Deliberately explicit: the customer needs to know this is a hold placed by the bank,
+      // not a forgotten password, or they will keep retrying and call the wrong team.
+      const restrictedRecord = findCustomerAccessRecord({
+        id: signedInCustomer.id,
+        email: signedInCustomer.email,
+        username: signedInCustomer.username,
+        name: signedInCustomer.name,
+      });
       setLockError(
-        "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
+        [
+          `Online banking access for ${signedInCustomer.name ?? "this profile"} has been restricted by a Banc of California administrator.`,
+          "Sign-in is blocked until your profile is restored. Your balances and pending activity are unchanged and no payments will be made while the hold is in place.",
+          restrictedRecord?.status === "Restricted" && restrictedRecord.transferStatus === "Restricted"
+            ? "Outgoing transfers are also paused on this profile."
+            : "",
+          "Call Client Services at 877-770-BANC (2262), 24/7, to have the restriction reviewed and removed.",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       return;
     }

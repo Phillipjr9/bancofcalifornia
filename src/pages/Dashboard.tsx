@@ -33,6 +33,13 @@ import {
   type ActionModalKind,
   type TransferPayload,
 } from "../components/dashboard/TransferModal";
+import { TransferRestrictionBanner } from "../components/dashboard/TransferRestrictionBanner";
+import { AlertTriangleIcon } from "../components/dashboard/DashboardIcons";
+import {
+  getActiveTransferRestriction,
+  transferRestrictionMessage,
+  type TransferRestriction,
+} from "../lib/accessRestrictions";
 import {
   BuildingIcon,
   CardIcon,
@@ -180,6 +187,10 @@ function isPrimaryProfileRestricted(): boolean {
 export function Dashboard({ section }: { section: DashboardSection }) {
   const [activeCustomer, setActiveCustomer] = useState<ActiveCustomer>(() => readActiveCustomer());
   const [isProfileLocked, setIsProfileLocked] = useState<boolean>(() => isPrimaryProfileRestricted());
+  const [transferRestriction, setTransferRestriction] = useState<TransferRestriction>(() =>
+    getActiveTransferRestriction(),
+  );
+  const [transferHoldNotice, setTransferHoldNotice] = useState<string | null>(null);
   const [hydratingInitial, setHydratingInitial] = useState<boolean>(() => !hasHydrationAttempted());
   const [messageCount, setMessageCount] = useState<number>(() =>
     loadSecureMessages().filter((m) => m.id !== "m-welcome").length,
@@ -206,6 +217,7 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     const syncAll = () => {
       setActiveCustomer(readActiveCustomer());
       setIsProfileLocked(isPrimaryProfileRestricted());
+      setTransferRestriction(getActiveTransferRestriction());
       setAllAccounts(loadStored(ACCOUNTS_KEY, [] as AccountRecord[]));
       setAllTransactions(loadStored(TRANSACTIONS_KEY, [] as TransactionItem[]));
       setMessageCount(loadSecureMessages().filter((m) => m.id !== "m-welcome").length);
@@ -332,6 +344,15 @@ export function Dashboard({ section }: { section: DashboardSection }) {
   };
 
   const executeTransfer = (payload: TransferPayload) => {
+    // Second line of defence: the modal and the bill-pay/deposit flows check the hold
+    // themselves, but a hold applied in another tab must never move money either.
+    const hold = getActiveTransferRestriction();
+    if (hold.restricted && payload.method !== "Mobile Deposit") {
+      setTransferRestriction(hold);
+      setTransferHoldNotice(transferRestrictionMessage(hold));
+      setModal(null);
+      return;
+    }
     const today = localIsoDate();
     const ref = `BOC-${Math.floor(100000 + Math.random() * 900000)}`;
     const newTxs: TransactionItem[] = [];
@@ -929,6 +950,8 @@ export function Dashboard({ section }: { section: DashboardSection }) {
     <div className="banking-app flex min-h-screen flex-col text-[#12242f]">
       <DemoBanner />
 
+      <TransferRestrictionBanner restriction={transferRestriction} onOpenMessages={() => setMessagesOpen(true)} />
+
       {/* Mobile app (below lg) */}
       <div className="lg:hidden">
         <MobileApp
@@ -1314,6 +1337,31 @@ export function Dashboard({ section }: { section: DashboardSection }) {
           </div>
         </footer>
       </div>
+
+      {transferHoldNotice && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-[80] w-[min(92vw,520px)] -translate-x-1/2 rounded-xl border border-[#e8d3a8] bg-[#fffdf7] p-4 shadow-2xl"
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f6e3bd] text-[#8a5a13]">
+              <AlertTriangleIcon className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[12.5px] font-bold text-[#12242f]">Transfer not sent</p>
+              <p className="mt-0.5 text-[12px] leading-relaxed text-[#5f4410]">{transferHoldNotice}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTransferHoldNotice(null)}
+              aria-label="Dismiss"
+              className="shrink-0 rounded-full p-1 text-[#8a5a13] hover:bg-[#f6e3bd]"
+            >
+              <CloseIcon className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <MessagesDrawer open={messagesOpen} onClose={() => setMessagesOpen(false)} />
 

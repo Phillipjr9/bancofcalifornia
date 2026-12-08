@@ -19,10 +19,35 @@ import {
   setInitialTransferPinForActiveCustomer,
   verifyTransferPinForActiveCustomer,
 } from "../../../lib/transferPin";
+import {
+  getActiveTransferRestriction,
+  transferRestrictionMessage,
+} from "../../../lib/accessRestrictions";
 import { ArrowLeftIcon, ArrowRight, CardIcon, CheckCircleIcon, ChevronDown } from "../../icons";
 import { UsersIcon } from "../DashboardIcons";
 import { FdicStrip, MobileBrandLockup } from "./MobileApp";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "../TransactionAnimations";
+
+/**
+ * Mobile bill pay (and anything else that moves money out) is refused while an
+ * administrator's transfer hold is active, with the administrator's own wording.
+ */
+function useTransferHold(): { blocked: boolean; message: string } {
+  const [hold, setHold] = useState(() => getActiveTransferRestriction());
+  useEffect(() => {
+    const refresh = () => setHold(getActiveTransferRestriction());
+    refresh();
+    window.addEventListener("boc-db-hydrated", refresh);
+    window.addEventListener("boc-profile-updated", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("boc-db-hydrated", refresh);
+      window.removeEventListener("boc-profile-updated", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  return { blocked: hold.restricted, message: hold.reason || transferRestrictionMessage(hold) };
+}
 
 function mobileAccountOptionLabel(account: AccountRecord): string {
   if (account.id === "checking") {
@@ -427,11 +452,13 @@ export function PaymentScreen({
   const [done, setDone] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const transferHold = useTransferHold();
 
   const payee = payees[payeeIdx] ?? payees[0];
   const parsed = Number.parseFloat(amount);
   const from = accounts.find((a) => a.id === fromId) ?? payFromAccounts[0];
   const ready =
+    !transferHold.blocked &&
     Boolean(payee) &&
     Boolean(from) &&
     !Number.isNaN(parsed) &&
@@ -460,7 +487,7 @@ export function PaymentScreen({
   };
 
   const submit = () => {
-    if (!ready || !payee || !from) return;
+    if (transferHold.blocked || !ready || !payee || !from) return;
     onExecuteTransfer({
       fromId: from.id,
       toId: "external",
@@ -712,13 +739,21 @@ export function PaymentScreen({
           </div>
 
           <div className="px-4 pb-2 pt-5">
+            {transferHold.blocked && (
+              <div role="alert" className="mb-3 rounded-xl border border-[#e8d3a8] bg-[#fdf6e8] p-3">
+                <p className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-[#8a5a13]">
+                  Bill pay paused by Banc of California
+                </p>
+                <p className="mt-1 text-[12px] font-semibold leading-relaxed text-[#5f4410]">{transferHold.message}</p>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => ready && setConfirming(true)}
               disabled={!ready}
               className="w-full rounded-full bg-[#007db6] py-4 text-[14px] font-bold text-white shadow-[0_10px_24px_-10px_rgba(0,125,182,0.7)] transition-all enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#c6d1d8] disabled:shadow-none"
             >
-              Continue
+              {transferHold.blocked ? "Bill pay paused" : "Continue"}
             </button>
             <p className="mt-2.5 text-center text-[11px] text-[#7a8894]">
               You'll review and confirm on the next step.

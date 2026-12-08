@@ -13,6 +13,12 @@ export type AdminCustomer = {
   balance: number;
   kyc: "Verified" | "Pending" | "Review";
   status: "Active" | "Restricted";
+  /** Administrator hold on outgoing payments; the account itself stays accessible. */
+  transferStatus?: "Active" | "Restricted";
+  /** Message shown to the customer wherever they try to send money. */
+  transferRestrictionReason?: string;
+  transferRestrictedAt?: string;
+  transferRestrictedBy?: string;
   username?: string;
   password?: string;
 };

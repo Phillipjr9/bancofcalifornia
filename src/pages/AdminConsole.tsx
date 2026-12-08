@@ -49,6 +49,11 @@ import {
   normalizePassword,
   parseLedgerTimestamp,
 } from "../lib/activeCustomer";
+import {
+  DEFAULT_TRANSFER_RESTRICTION_MESSAGE,
+  applyTransferRestriction,
+  readCustomerDirectory,
+} from "../lib/accessRestrictions";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
 import {
   clearDatabaseState,
@@ -212,6 +217,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [staff, setStaff] = useState(() => readDemoState("staff-v2", ADMIN_STAFF));
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
+  const [restrictionTarget, setRestrictionTarget] = useState<AdminCustomer | null>(null);
+  const [restrictionReason, setRestrictionReason] = useState("");
+  const [restrictionError, setRestrictionError] = useState("");
   const [customerPassword, setCustomerPassword] = useState("");
   const [confirmCustomerPassword, setConfirmCustomerPassword] = useState("");
   const [customerPasswordError, setCustomerPasswordError] = useState("");
@@ -450,7 +458,73 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       `${c.name} (${c.id}) account access set to ${next.toLowerCase()} from the admin console.`,
       next === "Restricted" ? "warning" : "info",
     );
-    notify(`${c.name} is now ${next}.`);
+    notify(
+      next === "Restricted"
+        ? `${c.name} can no longer sign in. Their stored balances stay intact.`
+        : `${c.name} can sign in again.`,
+    );
+  };
+
+  /**
+   * Transfer holds leave the account usable, so the administrator has to write the reason
+   * the customer will read. Restoring clears it.
+   */
+  const openTransferRestriction = (customer: AdminCustomer) => {
+    setRestrictionTarget(customer);
+    setRestrictionReason(customer.transferRestrictionReason ?? DEFAULT_TRANSFER_RESTRICTION_MESSAGE);
+    setRestrictionError("");
+  };
+
+  const saveTransferRestriction = (restricted: boolean) => {
+    if (!restrictionTarget) return;
+    const customer = restrictionTarget;
+    if (restricted && !restrictionReason.trim()) {
+      setRestrictionError("Enter the message the customer should see when they try to transfer.");
+      return;
+    }
+    const admin = activeAdmin?.name ?? "Super Admin";
+    const result = applyTransferRestriction(customer.id, restricted, restrictionReason, admin);
+    if (!result.ok) {
+      setRestrictionError(result.error ?? "Could not update transfer access.");
+      return;
+    }
+
+    // The console keeps its own copy of the directory, so mirror the write back into state
+    // or the next render would overwrite the hold we just stored.
+    const refreshed = readCustomerDirectory() as AdminCustomer[];
+    setCustomers((prev) =>
+      refreshed.length > 0
+        ? refreshed
+        : prev.map((c) =>
+            c.id === customer.id
+              ? {
+                  ...c,
+                  transferStatus: restricted ? "Restricted" : "Active",
+                  transferRestrictionReason: restricted ? restrictionReason.trim() : undefined,
+                  transferRestrictedAt: restricted ? new Date().toISOString().slice(0, 10) : undefined,
+                  transferRestrictedBy: restricted ? admin : undefined,
+                }
+              : c,
+          ),
+    );
+    const nextSelected = refreshed.find((c) => c.id === customer.id);
+    if (nextSelected) setSelectedCustomer(nextSelected);
+
+    pushAudit(
+      restricted ? "Transfer access restricted" : "Transfer access restored",
+      restricted
+        ? `${customer.name} (${customer.id}) outgoing transfers paused by ${admin}. Customer message: "${restrictionReason.trim()}"`
+        : `${customer.name} (${customer.id}) outgoing transfers resumed by ${admin}.`,
+      restricted ? "warning" : "info",
+    );
+    notify(
+      restricted
+        ? `Transfers paused for ${customer.name}. They will see your message on their next transfer.`
+        : `Transfers resumed for ${customer.name}.`,
+    );
+    setRestrictionTarget(null);
+    setRestrictionReason("");
+    setRestrictionError("");
   };
 
   const approveExternalAccountAdmin = (ext: LinkedExternalAccount) => {
@@ -1805,10 +1879,18 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                             </Badge>
                           </td>
                           <td className="px-4 py-3.5">
-                            <Badge tone={c.status === "Active" ? "green" : "red"}>
-                              <span className={`h-1.5 w-1.5 rounded-full ${c.status === "Active" ? "bg-[#2fae66]" : "bg-[#e05252]"}`} />
-                              {c.status}
-                            </Badge>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone={c.status === "Active" ? "green" : "red"}>
+                                <span className={`h-1.5 w-1.5 rounded-full ${c.status === "Active" ? "bg-[#2fae66]" : "bg-[#e05252]"}`} />
+                                {c.status}
+                              </Badge>
+                              {c.transferStatus === "Restricted" && (
+                                <Badge tone="amber">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#d69a2d]" />
+                                  Transfers paused
+                                </Badge>
+                              )}
+                            </div>
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="flex flex-wrap justify-end gap-1.5">
@@ -3710,6 +3792,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 ["Relationship balance", formatCurrency(selectedCustomer.balance)],
                 ["KYC status", selectedCustomer.kyc],
                 ["Access status", selectedCustomer.status],
+                [
+                  "Transfers",
+                  selectedCustomer.transferStatus === "Restricted" ? "Paused by admin" : "Active",
+                ],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">{k}</dt>
@@ -3827,6 +3913,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               </form>
             )}
 
+            <div className="mt-5 rounded-xl border border-[#e2e7ec] bg-[#f8fafc] p-3 text-[11px] leading-relaxed text-[#51606c]">
+              <p className="font-bold text-[#12242f]">Two different holds</p>
+              <p className="mt-1">
+                <strong className="text-[#b3261e]">Block sign-in</strong> stops the customer reaching online banking at
+                all. <strong className="text-[#8a5a13]">Pause transfers</strong> keeps balances and card use working but
+                refuses every outgoing payment, and shows the customer the message you write.
+              </p>
+            </div>
+
             <div className="mt-6 flex gap-2">
               <button
                 type="button"
@@ -3852,6 +3947,17 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               </button>
               <button
                 type="button"
+                onClick={() => openTransferRestriction(selectedCustomer)}
+                className={`flex-1 rounded-full border py-2.5 text-[11.5px] font-bold transition-colors ${
+                  selectedCustomer.transferStatus === "Restricted"
+                    ? "border-[#1e7b45] bg-[#e9f7ef] text-[#1e7b45] hover:bg-[#d8f0e0]"
+                    : "border-[#e0b26a] bg-[#fdf6e8] text-[#8a5a13] hover:bg-[#faedd2]"
+                }`}
+              >
+                {selectedCustomer.transferStatus === "Restricted" ? "Resume transfers" : "Pause transfers…"}
+              </button>
+              <button
+                type="button"
                 onClick={() => toggleCustomerStatus(selectedCustomer.id)}
                 className={`flex-1 rounded-full py-2.5 text-[11.5px] font-bold transition-colors ${
                   selectedCustomer.status === "Active"
@@ -3859,7 +3965,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     : "bg-[#1e7b45] text-white hover:bg-[#176338]"
                 }`}
               >
-                {selectedCustomer.status === "Active" ? "Restrict account access" : "Restore account access"}
+                {selectedCustomer.status === "Active" ? "Block sign-in" : "Restore sign-in"}
               </button>
               <button
                 type="button"
@@ -3869,6 +3975,119 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Transfer hold dialog: the message here is shown verbatim to the customer */}
+      {restrictionTarget && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#001b2c]/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setRestrictionTarget(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="transfer-hold-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#007db6]">
+                  Administrative hold · Outgoing transfers
+                </p>
+                <h3 id="transfer-hold-title" className="mt-1 font-display text-[17px] font-bold text-[#12242f]">
+                  {restrictionTarget.transferStatus === "Restricted"
+                    ? `Resume transfers for ${restrictionTarget.name}`
+                    : `Pause transfers for ${restrictionTarget.name}`}
+                </h3>
+                <p className="mt-1 text-[11.5px] text-[#647580]">
+                  {restrictionTarget.id} · {restrictionTarget.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setRestrictionTarget(null)}
+                className="rounded-full p-1.5 text-[#7a8894] hover:bg-[#f2f5f8] hover:text-[#12242f]"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            {restrictionTarget.transferStatus === "Restricted" ? (
+              <>
+                <p className="mt-4 rounded-lg bg-[#fdf6e8] p-3 text-[12px] leading-relaxed text-[#7a5310]">
+                  Transfers are currently paused. The customer sees this message:
+                </p>
+                <p className="mt-2 rounded-lg border border-[#e6ecf0] bg-[#f8fafc] p-3 text-[12.5px] font-semibold text-[#12242f]">
+                  “{restrictionTarget.transferRestrictionReason || DEFAULT_TRANSFER_RESTRICTION_MESSAGE}”
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRestrictionTarget(null)}
+                    className="rounded-full border border-[#cdd7de] px-4 py-2 text-[11.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveTransferRestriction(false)}
+                    className="rounded-full bg-[#1e7b45] px-4 py-2 text-[11.5px] font-bold text-white hover:bg-[#176338]"
+                  >
+                    Resume transfers
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label
+                  htmlFor="transfer-hold-reason"
+                  className="mt-4 block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770]"
+                >
+                  Message the customer will see
+                </label>
+                <textarea
+                  id="transfer-hold-reason"
+                  value={restrictionReason}
+                  onChange={(e) => {
+                    setRestrictionReason(e.target.value);
+                    setRestrictionError("");
+                  }}
+                  rows={4}
+                  aria-invalid={Boolean(restrictionError)}
+                  aria-describedby={restrictionError ? "transfer-hold-error" : "transfer-hold-help"}
+                  className="mt-1.5 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+                <p id="transfer-hold-help" className="mt-1.5 text-[11px] text-[#647580]">
+                  Shown on the dashboard and wherever they try to transfer, pay a bill, send a wire or use Zelle.
+                  {restrictionTarget.transferRestrictionReason ? "" : " Edit it to say what the customer should do next."}
+                </p>
+                {restrictionError && (
+                  <p id="transfer-hold-error" role="alert" className="mt-2 text-[11.5px] font-semibold text-[#b3261e]">
+                    {restrictionError}
+                  </p>
+                )}
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRestrictionTarget(null)}
+                    className="rounded-full border border-[#cdd7de] px-4 py-2 text-[11.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveTransferRestriction(true)}
+                    className="rounded-full bg-[#b3261e] px-4 py-2 text-[11.5px] font-bold text-white hover:bg-[#8f1d17]"
+                  >
+                    Pause transfers
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

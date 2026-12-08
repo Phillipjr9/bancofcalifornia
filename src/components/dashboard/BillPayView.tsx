@@ -14,6 +14,7 @@ import {
 import type { AccountId } from "../../lib/router";
 import { CheckCircleIcon, SearchIcon } from "../icons";
 import { FileTextIcon, SendIcon } from "./DashboardIcons";
+import { getActiveTransferRestriction } from "../../lib/accessRestrictions";
 import type { TransferPayload } from "./TransferModal";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionAnimations";
 
@@ -125,8 +126,14 @@ export function BillPayView({
     [transactions],
   );
 
+  const transferHold = getActiveTransferRestriction();
+
   const payNow = (e: FormEvent) => {
     e.preventDefault();
+    if (transferHold.restricted) {
+      setNotice(transferHold.reason);
+      return;
+    }
     if (!valid || !payee) return;
     setConfirmStage("review");
     setConfirmMode("now");
@@ -149,6 +156,10 @@ export function BillPayView({
   };
 
   const schedulePayment = () => {
+    if (transferHold.restricted) {
+      setNotice(transferHold.reason);
+      return;
+    }
     if (!valid || !payee) return;
     setConfirmStage("review");
     setConfirmMode("schedule");
@@ -361,14 +372,25 @@ export function BillPayView({
               </label>
             </div>
 
+            {transferHold.restricted && (
+              <div role="alert" className="mt-5 rounded-xl border border-[#e8d3a8] bg-[#fdf6e8] p-3.5">
+                <p className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-[#8a5a13]">
+                  Bill pay paused by Banc of California
+                </p>
+                <p className="mt-1 text-[12px] font-semibold leading-relaxed text-[#5f4410]">
+                  {transferHold.reason}
+                </p>
+              </div>
+            )}
+
             <div className="mt-5 flex flex-wrap gap-2.5">
               <button
                 type="submit"
-                disabled={!valid}
+                disabled={!valid || transferHold.restricted}
                 className="inline-flex items-center gap-2 rounded-full bg-[#007db6] px-6 py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <SendIcon className="h-4 w-4" />
-                Pay now
+                {transferHold.restricted ? "Bill pay paused" : "Pay now"}
               </button>
               <button
                 type="button"
