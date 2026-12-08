@@ -34,7 +34,6 @@ import {
 } from "../data/dashboardData";
 import {
   ADMIN_CUSTOMERS,
-  ADMIN_STAFF,
   SEED_AUDIT,
   SYSTEM_STATUS,
   type AdminCustomer,
@@ -49,6 +48,22 @@ import {
   normalizePassword,
   parseLedgerTimestamp,
 } from "../lib/activeCustomer";
+import {
+  describeRemoval,
+  planCustomerRemoval,
+  removeCustomer,
+  type CustomerRemovalPlan,
+} from "../lib/customerRemoval";
+import {
+  bootstrapAdminPassword,
+  endAdminSession,
+  needsAdminBootstrap,
+  readStaffDirectory,
+  writeStaffDirectory,
+  setStaffPassword,
+  startAdminSession,
+  verifyAdminCredentials,
+} from "../lib/adminAuth";
 import {
   DEFAULT_TRANSFER_RESTRICTION_MESSAGE,
   applyTransferRestriction,
@@ -215,7 +230,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [cards, setCards] = useState<EmployeeCard[]>(() => readDemoState("cards-v2", []));
   const [audit, setAudit] = useState<AuditEntry[]>(() => readDemoState("audit-v2", SEED_AUDIT));
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const [staff, setStaff] = useState(() => readDemoState("staff-v2", ADMIN_STAFF));
+  const [staff, setStaff] = useState(() => readStaffDirectory());
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
   const [restrictionTarget, setRestrictionTarget] = useState<AdminCustomer | null>(null);
   const [restrictionReason, setRestrictionReason] = useState("");
@@ -264,6 +279,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [adminReplyDraft, setAdminReplyDraft] = useState("");
   const [adminThreadKey, setAdminThreadKey] = useState<string>("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminCustomer | null>(null);
+  const [deletePlan, setDeletePlan] = useState<CustomerRemovalPlan | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteError, setDeleteError] = useState("");
 
   const [historyStart, setHistoryStart] = useState(() => {
     const d = new Date();
@@ -328,6 +347,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   });
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
+  const [confirmLoginPass, setConfirmLoginPass] = useState("");
+  // No administrator password exists yet on this install → offer "set up access" instead of a
+  // password prompt, so a fresh deployment is not protected by a guessable default.
+  const [bootstrapMode, setBootstrapMode] = useState<boolean>(() => needsAdminBootstrap());
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const activeAdmin = staff.find((s) => s.id === activeAdminId) ?? staff[0];
@@ -545,6 +568,37 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setRestrictionTarget(null);
     setRestrictionReason("");
     setRestrictionError("");
+  };
+
+  const openCustomerDeletion = (customer: AdminCustomer) => {
+    setDeleteTarget(customer);
+    setDeletePlan(planCustomerRemoval(customer));
+    setDeleteConfirmText("");
+    setDeleteError("");
+  };
+
+  const confirmCustomerDeletion = () => {
+    if (!deleteTarget) return;
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") {
+      setDeleteError('Type DELETE to confirm. This cannot be undone.');
+      return;
+    }
+    const plan = removeCustomer(deleteTarget);
+    setCustomers(readDemoState("customers-v2", []));
+    setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
+    setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
+    setCards(readDemoState("cards-v2", []));
+    setExternalLinks(getLinkedExternalAccounts({ all: true }));
+    setSelectedCustomer(null);
+    setDeleteTarget(null);
+    setDeletePlan(null);
+    setDeleteConfirmText("");
+    pushAudit(
+      "Customer deleted",
+      `${plan.name} (${plan.customerId}) and everything attached removed by ${activeAdmin?.name ?? "Super Admin"}: ${describeRemoval(plan)}.`,
+      "critical",
+    );
+    notify(`${plan.name} deleted — ${describeRemoval(plan)} removed.`);
   };
 
   const approveExternalAccountAdmin = (ext: LinkedExternalAccount) => {
@@ -1308,12 +1362,25 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter staff name and email.");
       return;
     }
+    const provisionedPassword = newStaff.password;
+    if (provisionedPassword) {
+      if (normalizePassword(provisionedPassword).length < MIN_PASSWORD_LENGTH) {
+        notify(`The administrator password needs at least ${MIN_PASSWORD_LENGTH} characters.`);
+        return;
+      }
+      if (hasHiddenWhitespace(provisionedPassword)) {
+        notify("The administrator password cannot start or end with a space.");
+        return;
+      }
+    }
     const member: AdminStaff = {
       id: `STF-${100 + staff.length + 1}`,
       name: newStaff.name.trim(),
       email: newStaff.email.trim(),
       username: newStaff.username.trim() || newStaff.email.trim().split("@")[0],
-      password: newStaff.password.trim() || "BancStaff2026!",
+      // No fallback credential: every Limited Admin must get their own password, either here
+      // or via "Set password" before they can sign in.
+      password: newStaff.password.trim() || undefined,
       role: newStaff.role,
       branch: newStaff.branch.trim() || "Los Angeles HQ",
       status: "Online",
@@ -1323,7 +1390,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setStaff((prev) => [member, ...prev]);
     pushAudit(
       "Limited admin created",
-      `${member.name} (${member.role} · @${member.username}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}.`,
+      `${member.name} (${member.role} · @${member.username}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}. ${provisionedPassword ? "Password set by provisioning admin." : "No password yet — must be set before first sign-in."}`,
     );
     notify(`Limited admin ${member.name} (@${member.username}) created.`);
     setNewStaff({
@@ -1435,7 +1502,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setExceptions([]);
     setCards([]);
     setAudit(SEED_AUDIT);
-    setStaff(ADMIN_STAFF);
+    setStaff(readStaffDirectory());
     setRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
     setPublishedRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
     setFeatures({ zelle: true, positivePay: true, autoSweep: true, dualControl: true });
@@ -1601,7 +1668,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   useEffect(() => writeDemoState("exceptions-v2", exceptions), [exceptions]);
   useEffect(() => writeDemoState("cards-v2", cards), [cards]);
   useEffect(() => writeDemoState("audit-v2", audit), [audit]);
-  useEffect(() => writeDemoState("staff-v2", staff), [staff]);
+  // The staff directory is owned by lib/adminAuth so a password set during bootstrap is never
+  // clobbered by an empty in-memory copy on first render.
+  useEffect(() => {
+    if (!hasHydrationAttempted() && staff.length === 0) return;
+    writeStaffDirectory(staff);
+  }, [staff]);
   useEffect(() => writeDemoState("active-admin-id", activeAdminId), [activeAdminId]);
   useEffect(() => writeDemoState("draft-rates", rates), [rates]);
   useEffect(() => writeDemoState("rates", publishedRates), [publishedRates]);
@@ -1615,7 +1687,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       setApprovals(readDemoState("approvals-v2", []));
       setExceptions(readDemoState("exceptions-v2", []));
       setCards(readDemoState("cards-v2", []));
-      setStaff(readDemoState("staff-v2", ADMIN_STAFF));
+      setStaff(readStaffDirectory());
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
       setExternalLinks(getLinkedExternalAccounts({ all: true }));
@@ -1674,31 +1746,65 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     if (!hasHydrationAttempted()) {
       await hydrateFromDatabase();
     }
-    const latestStaff = readDemoState("staff-v2", ADMIN_STAFF);
-    const q = loginUser.trim().toLowerCase();
-    const typedPass = loginPass.replace(/[\r\n]+/g, "").trim();
-    const matched = latestStaff.find(
-      (s) =>
-        (s.username?.trim().toLowerCase() === q || s.email?.trim().toLowerCase() === q) &&
-        (s.password ?? "").replace(/[\r\n]+/g, "").trim() === typedPass,
-    );
-    if (!matched) {
-      setLoginError("Invalid administrator User ID or password.");
+    // First run on this install: claim the bootstrap profile by choosing a password. Nothing
+    // is shipped in the bundle, so there is no default credential to discover.
+    if (bootstrapMode) {
+      const result = bootstrapAdminPassword(loginUser, loginPass, confirmLoginPass);
+      if (!result.ok) {
+        setLoginError(result.error);
+        return;
+      }
+      setStaff(readStaffDirectory());
+      setLoginUser("");
+      setLoginPass("");
+      setConfirmLoginPass("");
+      setBootstrapMode(false);
+      setAdminAuthed(true);
+      setActiveAdminId(result.staff.id);
+      startAdminSession(result.staff.id);
+      pushAudit(
+        "Super Admin credential set",
+        `${result.staff.name} claimed the bootstrap administrator profile on this install.`,
+        "warning",
+      );
+      notify("Console access is now protected by your password. Keep it safe — it is not stored in the app.");
       return;
     }
-    if (matched.status === "Offline") {
-      setLoginError("This administrator account is disabled. Contact a Super Admin.");
+
+    const result = verifyAdminCredentials(loginUser, loginPass);
+    if (!result.ok) {
+      setLoginError(result.error);
       return;
     }
-    setActiveAdminId(matched.id);
+    setActiveAdminId(result.staff.id);
     setAdminAuthed(true);
-    try {
-      window.localStorage.setItem("banc-admin:authed", "true");
-    } catch {
-      /* ignore */
-    }
+    startAdminSession(result.staff.id);
     setLoginUser("");
     setLoginPass("");
+  };
+
+  /** Super Admin resets another administrator's password (no initial credential exists). */
+  const resetStaffPassword = (id: string) => {
+    if (!isSuperAdmin) return;
+    const member = staff.find((s) => s.id === id);
+    if (!member) return;
+    const next = window.prompt(
+      `Set a new password for ${member.name}. It must be at least 8 characters and is never shown again.`,
+      "",
+    );
+    if (next === null) return;
+    const result = setStaffPassword(id, next);
+    if (!result.ok) {
+      notify(result.error ?? "Could not set that password.");
+      return;
+    }
+    setStaff(readStaffDirectory());
+    pushAudit(
+      "Administrator password reset",
+      `${member.name} (${member.role}) password set by ${activeAdmin?.name ?? "Super Admin"}. They must sign in again with the new password.`,
+      "warning",
+    );
+    notify(`Password set for ${member.name}. Share it with them through a secure channel.`);
   };
 
   // If the signed-in administrator is disabled elsewhere (another tab / another Super Admin),
@@ -1707,22 +1813,14 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     if (!adminAuthed || !activeAdmin) return;
     if (activeAdmin.status === "Offline") {
       setAdminAuthed(false);
-      try {
-        window.localStorage.removeItem("banc-admin:authed");
-      } catch {
-        /* ignore */
-      }
+      endAdminSession();
       setLoginError("Your administrator access was disabled. Contact a Super Admin.");
     }
   }, [adminAuthed, activeAdmin]);
 
   const handleAdminSignOut = () => {
     setAdminAuthed(false);
-    try {
-      window.localStorage.removeItem("banc-admin:authed");
-    } catch {
-      /* ignore */
-    }
+    endAdminSession();
   };
 
   if (!adminAuthed) {
@@ -1745,7 +1843,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               Admin Console Sign In
             </h1>
             <p className="mt-1.5 text-[12.5px] text-[#51606c]">
-              Sign in with your Super Admin or Limited Admin credentials.
+              {bootstrapMode
+                ? "This console has no password yet. Choose one now — it protects every administrator action on this install."
+                : "Sign in with your Super Admin or Limited Admin credentials."}
             </p>
             <form onSubmit={handleAdminLogin} className="mt-6 space-y-4">
               <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
@@ -1760,16 +1860,29 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 />
               </label>
               <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
-                Password
+                {bootstrapMode ? "Choose a password" : "Password"}
                 <input
                   type="password"
                   value={loginPass}
                   onChange={(e) => setLoginPass(e.target.value)}
-                  placeholder="Enter password"
-                  autoComplete="current-password"
+                  placeholder={bootstrapMode ? "At least 8 characters" : "Enter password"}
+                  autoComplete={bootstrapMode ? "new-password" : "current-password"}
                   className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3.5 py-2.5 text-[13.5px] font-normal text-[#12242f] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/20"
                 />
               </label>
+              {bootstrapMode && (
+                <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
+                  Confirm password
+                  <input
+                    type="password"
+                    value={confirmLoginPass}
+                    onChange={(e) => setConfirmLoginPass(e.target.value)}
+                    placeholder="Repeat the password"
+                    autoComplete="new-password"
+                    className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3.5 py-2.5 text-[13.5px] font-normal text-[#12242f] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/20"
+                  />
+                </label>
+              )}
               {loginError && (
                 <p role="alert" className="rounded-lg border-l-4 border-[#b3261e] bg-[#fdecec] px-3.5 py-2.5 text-[12px] font-semibold text-[#991b1b]">
                   {loginError}
@@ -1779,7 +1892,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 type="submit"
                 className="w-full rounded-full bg-[#007db6] py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-[#00608c]"
               >
-                Sign in to Admin Console
+                {bootstrapMode ? "Set up console access" : "Sign in to Admin Console"}
               </button>
             </form>
           </div>
@@ -3212,6 +3325,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                                 >
                                   Permissions
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => resetStaffPassword(member.id)}
+                                  className="rounded-full border border-[#cdd7de] px-3 py-1.5 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                                >
+                                  {member.password ? "Reset password" : "Set password"}
+                                </button>
                                 <button type="button" onClick={() => toggleStaffStatus(member.id)} className={`rounded-full px-3 py-1.5 text-[10.5px] font-bold ${member.status === "Offline" ? "bg-[#e9f7ef] text-[#1e7b45]" : "border border-[#e05252] text-[#b3261e]"}`}>
                                   {member.status === "Offline" ? "Enable" : "Disable"}
                                 </button>
@@ -4362,12 +4482,123 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               >
                 {selectedCustomer.status === "Active" ? "Block sign-in" : "Restore sign-in"}
               </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openCustomerDeletion(selectedCustomer)}
+                  className="rounded-full border border-[#e7b9b5] bg-[#fdf2f1] px-4 py-2.5 text-[11.5px] font-bold text-[#b3261e] transition-colors hover:bg-[#fbe3e1]"
+                >
+                  Delete customer…
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedCustomer(null)}
                 className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[11.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete customer: the dialog lists every record that will be destroyed */}
+      {deleteTarget && deletePlan && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-[#001b2c]/70 p-4 backdrop-blur-[1px]"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-customer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#b3261e]">
+                  Permanent deletion · Super Admin
+                </p>
+                <h3 id="delete-customer-title" className="mt-1 font-display text-[17px] font-bold text-[#12242f]">
+                  Delete {deletePlan.name}?
+                </h3>
+                <p className="mt-1 text-[11.5px] text-[#647580]">
+                  This removes the customer record and everything attached to it. It cannot be undone.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close"
+                className="rounded-full p-1.5 text-[#7a8894] transition-colors hover:bg-[#f2f5f8]"
+              >
+                <CloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#e7b9b5] bg-[#fdf2f1] p-4">
+              <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#b3261e]">Will be deleted</p>
+              <ul className="mt-2 space-y-1 text-[12px] text-[#3c4c58]">
+                {[
+                  ["Customer profile", 1],
+                  ["Accounts", deletePlan.accounts],
+                  ["Transactions", deletePlan.transactions],
+                  ["Cards", deletePlan.cards],
+                  ["External account links", deletePlan.externalLinks],
+                  ["Support messages", deletePlan.messages],
+                  ["Transfer PIN", deletePlan.transferPin ? 1 : 0],
+                ]
+                  .filter(([, count]) => Number(count) > 0)
+                  .map(([label, count]) => (
+                    <li key={String(label)} className="flex justify-between gap-3">
+                      <span>{label}</span>
+                      <span className="font-semibold text-[#12242f]">
+                        {label === "Transfer PIN" ? "removed" : count}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+              <p className="mt-2 text-[11px] text-[#647580]">
+                {deletePlan.customerId} · {describeRemoval(deletePlan)}
+              </p>
+            </div>
+
+            <label className="mt-4 block text-xs font-semibold text-[#3c4c58]">
+              Type <span className="font-mono font-bold text-[#b3261e]">DELETE</span> to confirm
+              <input
+                value={deleteConfirmText}
+                onChange={(e) => {
+                  setDeleteConfirmText(e.target.value);
+                  setDeleteError("");
+                }}
+                aria-label="Type DELETE to confirm"
+                placeholder="DELETE"
+                className="mt-1 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+            {deleteError && (
+              <p role="alert" className="mt-2 text-xs text-[#b3261e]">
+                {deleteError}
+              </p>
+            )}
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={confirmCustomerDeletion}
+                disabled={deleteConfirmText.trim().toUpperCase() !== "DELETE"}
+                className="flex-1 rounded-full bg-[#b3261e] py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#8f1d17] disabled:cursor-not-allowed disabled:bg-[#d9a5a1]"
+              >
+                Delete {deletePlan.name} permanently
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[11.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Cancel
               </button>
             </div>
           </div>
