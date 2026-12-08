@@ -1,11 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthAside, AuthScaffold } from "../components/auth/AuthChrome";
-import { ADMIN_STAFF, type AdminStaff } from "../data/adminData";
+import { startAdminSession, verifyAdminCredentials } from "../lib/adminAuth";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
   hydrateFromDatabase,
-  setCachedStateValue,
 } from "../lib/dbSync";
 import {
   MIN_PASSWORD_LENGTH,
@@ -13,6 +12,7 @@ import {
   normalizePassword,
   writeStoredSession,
 } from "../lib/activeCustomer";
+import { findCustomerAccessRecord } from "../lib/accessRestrictions";
 import { navigate } from "../lib/router";
 import {
   ArrowRight,
@@ -129,29 +129,22 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
 
     const typedPassword = normalizePassword(password);
 
-    // 1. Check Super Admin or Limited Admin credentials
+    // 1. Check administrator credentials (no credential is compiled into the bundle)
     try {
-      const staffList = getCachedStateValue<AdminStaff[]>("banc-admin:staff-v2", ADMIN_STAFF);
-      const matchedAdmin = staffList.find(
-        (s) =>
-          (s.username?.trim().toLowerCase() === q || s.email?.trim().toLowerCase() === q) &&
-          normalizePassword(s.password ?? "") === typedPassword,
-      );
-      if (matchedAdmin) {
-        if (matchedAdmin.status === "Offline") {
-          setLockError(
-            "This administrator account is currently disabled. Contact a Super Admin to restore access.",
-          );
-          return;
-        }
-        setCachedStateValue("banc-admin:active-admin-id", matchedAdmin.id);
-        try {
-          window.localStorage.setItem("banc-admin:authed", "true");
-        } catch {
-          /* ignore */
-        }
+      const adminResult = verifyAdminCredentials(q, password);
+      if (adminResult.ok) {
+        startAdminSession(adminResult.staff.id);
         navigate("#/admin");
         return;
+      }
+      // Only surface the failure when the identifier is clearly an administrator's, otherwise
+      // a mistyped customer email would leak that admin accounts exist.
+      if (findCustomerRecord(getCachedStateValue<SignInCustomer[]>("banc-admin:customers-v2", []), q).record === null) {
+        const looksLikeAdmin = !q.includes("@") || q.endsWith("@bancofcal.com");
+        if (looksLikeAdmin && /no password yet|disabled/i.test(adminResult.error)) {
+          setLockError(adminResult.error);
+          return;
+        }
       }
     } catch {
       /* continue to customer sign-in */
@@ -198,8 +191,25 @@ export function SignIn({ initialPortal }: { initialPortal?: Mode }) {
     }
 
     if (signedInCustomer.status === "Restricted") {
+      // Deliberately explicit: the customer needs to know this is a hold placed by the bank,
+      // not a forgotten password, or they will keep retrying and call the wrong team.
+      const restrictedRecord = findCustomerAccessRecord({
+        id: signedInCustomer.id,
+        email: signedInCustomer.email,
+        username: signedInCustomer.username,
+        name: signedInCustomer.name,
+      });
       setLockError(
-        "Your online banking access has been temporarily restricted by Banc of California Client Services. For your security, sign-in is disabled until your profile is restored. Please call 877-770-BANC (2262) for assistance.",
+        [
+          `Online banking access for ${signedInCustomer.name ?? "this profile"} has been restricted by a Banc of California administrator.`,
+          "Sign-in is blocked until your profile is restored. Your balances and pending activity are unchanged and no payments will be made while the hold is in place.",
+          restrictedRecord?.status === "Restricted" && restrictedRecord.transferStatus === "Restricted"
+            ? "Outgoing transfers are also paused on this profile."
+            : "",
+          "Call Client Services at 877-770-BANC (2262), 24/7, to have the restriction reviewed and removed.",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       return;
     }

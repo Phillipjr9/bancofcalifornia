@@ -11,6 +11,11 @@ import {
   setInitialTransferPinForActiveCustomer,
   verifyTransferPinForActiveCustomer,
 } from "../../lib/transferPin";
+import {
+  getActiveTransferRestriction,
+  transferRestrictionMessage,
+  type TransferRestriction,
+} from "../../lib/accessRestrictions";
 import { CloseIcon, InfoIcon } from "../icons";
 import { AnimatedSuccessCheck, TransactionProcessingState } from "./TransactionAnimations";
 
@@ -49,6 +54,12 @@ export type TransferPayload = {
 };
 
 type TransferEndpointChoice = AccountId | `ext:${string}`;
+
+/** An administrator-frozen account must not be used as a source until it is reopened. */
+function frozenSourceError(account: { status?: string; shortName?: string }): string | null {
+  if (account.status !== "Frozen") return null;
+  return `${account.shortName ?? "This account"} is frozen by Banc of California and cannot send funds. Call 877-770-BANC (2262) if you did not expect this.`;
+}
 
 function isExternalChoice(choice: string): choice is `ext:${string}` {
   return choice.startsWith("ext:");
@@ -138,6 +149,7 @@ export function TransferModal({
   const [pendingPayload, setPendingPayload] = useState<TransferPayload | null>(null);
   const [pendingExternalFrom, setPendingExternalFrom] = useState<LinkedExternalAccount | null>(null);
   const [pendingExternalTo, setPendingExternalTo] = useState<LinkedExternalAccount | null>(null);
+  const [restriction, setRestriction] = useState<TransferRestriction>(() => getActiveTransferRestriction());
 
   useEffect(() => {
     const refreshExternalAccounts = () => {
@@ -166,6 +178,7 @@ export function TransferModal({
     setPendingPayload(null);
     setPendingExternalFrom(null);
     setPendingExternalTo(null);
+    setRestriction(getActiveTransferRestriction());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal]);
 
@@ -189,6 +202,13 @@ export function TransferModal({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError("");
+    // Checked again here: the hold could have been applied after this modal opened.
+    const hold = getActiveTransferRestriction();
+    if (hold.restricted && modal?.kind !== "deposit") {
+      setRestriction(hold);
+      setError(transferRestrictionMessage(hold));
+      return;
+    }
     if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
       setError("Enter a valid dollar amount greater than $0.");
       return;
@@ -209,6 +229,14 @@ export function TransferModal({
       if (source.kind === "external" && destination.kind === "external") {
         setError("Choose at least one Banc account for this transfer.");
         return;
+      }
+
+      if (source.kind === "internal") {
+        const frozen = frozenSourceError(source.account);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
       }
 
       if (source.kind === "internal" && parsedAmount > source.account.available) {
@@ -259,6 +287,13 @@ export function TransferModal({
         return;
       }
       const src = accounts.find((a) => a.id === modal.accountId);
+      if (src) {
+        const frozen = frozenSourceError(src);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
+      }
       if (src && parsedAmount > src.available) {
         setError(`Exceeds available checking balance (${formatCurrency(src.available)}).`);
         return;
@@ -306,6 +341,13 @@ export function TransferModal({
         return;
       }
       const src = accounts.find((a) => a.id === modal.accountId);
+      if (src) {
+        const frozen = frozenSourceError(src);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
+      }
       if (src && parsedAmount > src.available) {
         setError(`Exceeds available operating balance (${formatCurrency(src.available)}).`);
         return;
@@ -373,6 +415,13 @@ export function TransferModal({
       if (!src) {
         setError("Open or fund a deposit account first to submit a payment.");
         return;
+      }
+      {
+        const frozen = frozenSourceError(src);
+        if (frozen) {
+          setError(frozen);
+          return;
+        }
       }
       if (parsedAmount > src.available) {
         setError(`Exceeds available funds in ${src.shortName} (${formatCurrency(src.available)}).`);
@@ -597,6 +646,25 @@ export function TransferModal({
             <CloseIcon className="h-5 w-5" />
           </button>
         </div>
+
+        {restriction.restricted && modal.kind !== "deposit" && stage !== "processing" && stage !== "done" && (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-[#e8d3a8] bg-[#fdf6e8] p-3.5"
+          >
+            <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#8a5a13]">
+              <InfoIcon className="h-3.5 w-3.5" />
+              Transfers paused by Banc of California
+            </p>
+            <p className="mt-1.5 text-[12px] font-semibold leading-relaxed text-[#5f4410]">
+              {transferRestrictionMessage(restriction)}
+            </p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#7a5a1c]">
+              You can still view balances and receive deposits. Call 877-770-BANC (2262) if you believe this is a
+              mistake.
+            </p>
+          </div>
+        )}
 
         {stage === "processing" && pendingPayload ? (
           <TransactionProcessingState
@@ -1253,9 +1321,10 @@ export function TransferModal({
               </button>
               <button
                 type="submit"
-                className="rounded-full bg-[#007db6] px-6 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#00608c]"
+                disabled={restriction.restricted && modal.kind !== "deposit"}
+                className="rounded-full bg-[#007db6] px-6 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:bg-[#c3ced7]"
               >
-                Review & Continue
+                {restriction.restricted && modal.kind !== "deposit" ? "Transfers paused" : "Review & Continue"}
               </button>
             </div>
           </form>

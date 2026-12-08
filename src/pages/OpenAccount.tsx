@@ -6,6 +6,7 @@ import {
   normalizePassword,
   writeStoredSession,
 } from "../lib/activeCustomer";
+import { readPublishedRates } from "../lib/rates";
 import {
   getCachedStateValue,
   hasHydrationAttempted,
@@ -45,7 +46,7 @@ const PRODUCTS = [
     group: "Personal",
     name: "High-Yield Savings",
     blurb: "Put reserves to work with a competitive tiered rate.",
-    detail: "3.85% APY*",
+    detail: `${readPublishedRates().savings.toFixed(2)}% APY*`,
     Icon: PiggyIcon,
   },
   {
@@ -252,7 +253,7 @@ export function OpenAccount() {
             balance: 0,
             available: isCreditProduct ? 50000 : 0,
             creditLimit: isCreditProduct ? 50000 : undefined,
-            apy: product === "personal-savings" ? 3.85 : undefined,
+            apy: product === "personal-savings" ? readPublishedRates().savings : undefined,
             apr: isCreditProduct ? 7.25 : undefined,
             status: "Active",
             entityName: ownerName,

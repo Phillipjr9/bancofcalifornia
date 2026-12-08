@@ -62,13 +62,24 @@ export function loadSecureMessages(options?: { all?: boolean }): SecureMessage[]
   }
   const ownerTokens = new Set(customerIdentityTokens(resolveActiveCustomer(), { includeName: false }));
   const filtered = list.filter((m) => messageBelongsToActiveCustomer(m, ownerTokens, ownerTokens.size === 0));
-  return filtered.length > 0 ? filtered : [DEFAULT_WELCOME_MESSAGE];
+  // The welcome note always opens the thread, then real messages follow it.
+  return [DEFAULT_WELCOME_MESSAGE, ...filtered.filter((m) => m.id !== DEFAULT_WELCOME_MESSAGE.id)];
+}
+
+/**
+ * Number of messages in the signed-in customer's own thread (the welcome note excluded), used
+ * for the "Messages" badge. Reads the per-customer filter, so another customer's servicing
+ * thread never inflates this count.
+ */
+export function countThreadMessages(): number {
+  return loadSecureMessages().filter((m) => m.id !== "m-welcome").length;
 }
 
 export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [messages, setMessages] = useState<SecureMessage[]>(() => loadSecureMessages());
   const [draft, setDraft] = useState("");
   const [sentFlash, setSentFlash] = useState(false);
+  const [awaitingReply, setAwaitingReply] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -86,6 +97,12 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [open, messages.length]);
+
+  useEffect(() => {
+    if (awaitingReply && messages.some((m) => m.from === "team" && m.id !== "m-welcome")) {
+      setAwaitingReply(false);
+    }
+  }, [messages, awaitingReply]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,19 +149,10 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
     setSentFlash(true);
     setTimeout(() => setSentFlash(false), 2400);
 
-    setTimeout(() => {
-      const latestAll = loadSecureMessages({ all: true });
-      const autoReply: SecureMessage = {
-        id: `m-auto-${Date.now()}`,
-        from: "team",
-        author: "Banc Support Team",
-        time: `Today · ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
-        body: "Thank you — your encrypted message has been logged with Client Services and synced to your servicing record.",
-        customerId: active.id ?? (active.email ? `email:${active.email.toLowerCase()}` : undefined),
-        customerName: active.name,
-      };
-      persistAllMessages([...latestAll, autoReply]);
-    }, 1200);
+    // A real person answers from the Client Servicing Inbox. Faking a "reply" here would
+    // hide the fact that nobody had read the message, so the thread just shows it as sent
+    // until an administrator responds.
+    setAwaitingReply(true);
   };
 
   return (
@@ -161,7 +169,9 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
             </span>
             <div>
               <h2 className="font-display text-[15px] font-bold text-[#12242f]">Messages</h2>
-              <p className="text-[11px] text-[#7a8894]">Banc Support Team · Secure servicing inbox</p>
+              <p className="text-[11px] text-[#7a8894]">
+                Private support thread · Banc Support Team
+              </p>
             </div>
           </div>
           <button
@@ -193,7 +203,12 @@ export function MessagesDrawer({ open, onClose }: { open: boolean; onClose: () =
           ))}
           {sentFlash && (
             <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#1e7b45]">
-              <CheckCircleIcon className="h-3.5 w-3.5" /> Message synced to secure inbox
+              <CheckCircleIcon className="h-3.5 w-3.5" /> Message sent to Client Services
+            </p>
+          )}
+          {awaitingReply && (
+            <p className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#7a8894]">
+              A Banc of California representative will reply here. Typical response time is one business day.
             </p>
           )}
           <div ref={endRef} />

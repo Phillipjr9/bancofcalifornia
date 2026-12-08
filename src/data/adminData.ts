@@ -13,6 +13,12 @@ export type AdminCustomer = {
   balance: number;
   kyc: "Verified" | "Pending" | "Review";
   status: "Active" | "Restricted";
+  /** Administrator hold on outgoing payments; the account itself stays accessible. */
+  transferStatus?: "Active" | "Restricted";
+  /** Message shown to the customer wherever they try to send money. */
+  transferRestrictionReason?: string;
+  transferRestrictedAt?: string;
+  transferRestrictedBy?: string;
   username?: string;
   password?: string;
 };
@@ -32,10 +38,17 @@ export type AdminStaff = {
   password?: string;
 };
 
-export const SUPER_ADMIN_CREDENTIALS = {
+/**
+ * Bootstrap administrator profile.
+ *
+ * Deliberately carries **no password**: a credential compiled into the bundle is readable by
+ * anyone who opens devtools. The first person to reach the console claims this profile by
+ * choosing a password (see lib/adminAuth.ts), which is stored in the app's own state rather
+ * than in the shipped JavaScript.
+ */
+export const BOOTSTRAP_ADMIN = {
   username: "superadmin",
   email: "admin@bancofcal.com",
-  password: "BancAdmin2026!",
 };
 
 export const ADMIN_STAFF: AdminStaff[] = [
@@ -43,12 +56,11 @@ export const ADMIN_STAFF: AdminStaff[] = [
     id: "STF-01",
     name: "System Administrator",
     role: "System Admin",
-    email: SUPER_ADMIN_CREDENTIALS.email,
+    email: BOOTSTRAP_ADMIN.email,
     branch: "Operations HQ",
     lastActive: "Now",
     status: "Online",
-    username: SUPER_ADMIN_CREDENTIALS.username,
-    password: SUPER_ADMIN_CREDENTIALS.password,
+    username: BOOTSTRAP_ADMIN.username,
   },
 ];
 

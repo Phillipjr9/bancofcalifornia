@@ -34,7 +34,6 @@ import {
 } from "../data/dashboardData";
 import {
   ADMIN_CUSTOMERS,
-  ADMIN_STAFF,
   SEED_AUDIT,
   SYSTEM_STATUS,
   type AdminCustomer,
@@ -49,6 +48,27 @@ import {
   normalizePassword,
   parseLedgerTimestamp,
 } from "../lib/activeCustomer";
+import {
+  describeRemoval,
+  planCustomerRemoval,
+  removeCustomer,
+  type CustomerRemovalPlan,
+} from "../lib/customerRemoval";
+import {
+  bootstrapAdminPassword,
+  endAdminSession,
+  needsAdminBootstrap,
+  readStaffDirectory,
+  writeStaffDirectory,
+  setStaffPassword,
+  startAdminSession,
+  verifyAdminCredentials,
+} from "../lib/adminAuth";
+import {
+  DEFAULT_TRANSFER_RESTRICTION_MESSAGE,
+  applyTransferRestriction,
+  readCustomerDirectory,
+} from "../lib/accessRestrictions";
 import { adminHref, navigate, type AdminSection } from "../lib/router";
 import {
   clearDatabaseState,
@@ -210,8 +230,11 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [cards, setCards] = useState<EmployeeCard[]>(() => readDemoState("cards-v2", []));
   const [audit, setAudit] = useState<AuditEntry[]>(() => readDemoState("audit-v2", SEED_AUDIT));
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const [staff, setStaff] = useState(() => readDemoState("staff-v2", ADMIN_STAFF));
+  const [staff, setStaff] = useState(() => readStaffDirectory());
   const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomer | null>(null);
+  const [restrictionTarget, setRestrictionTarget] = useState<AdminCustomer | null>(null);
+  const [restrictionReason, setRestrictionReason] = useState("");
+  const [restrictionError, setRestrictionError] = useState("");
   const [customerPassword, setCustomerPassword] = useState("");
   const [confirmCustomerPassword, setConfirmCustomerPassword] = useState("");
   const [customerPasswordError, setCustomerPasswordError] = useState("");
@@ -254,6 +277,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     loadSecureMessages({ all: true }),
   );
   const [adminReplyDraft, setAdminReplyDraft] = useState("");
+  const [adminThreadKey, setAdminThreadKey] = useState<string>("");
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminCustomer | null>(null);
+  const [deletePlan, setDeletePlan] = useState<CustomerRemovalPlan | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteError, setDeleteError] = useState("");
 
   const [historyStart, setHistoryStart] = useState(() => {
     const d = new Date();
@@ -263,7 +292,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const [historyEnd, setHistoryEnd] = useState(() => localIsoDate());
   const [historyCadence, setHistoryCadence] = useState<"daily" | "weekly" | "monthly" | "yearly">("daily");
   const [historyPerPeriod, setHistoryPerPeriod] = useState(1);
+  const [historyTargetCustomer, setHistoryTargetCustomer] = useState<string>("all");
   const [historyTargetAccount, setHistoryTargetAccount] = useState<string>("all");
+  const [historyConfirmed, setHistoryConfirmed] = useState(false);
   const [historyWireAmount, setHistoryWireAmount] = useState("");
   const [historyWireDate, setHistoryWireDate] = useState("");
   const [historyTargetBalance, setHistoryTargetBalance] = useState("");
@@ -316,6 +347,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   });
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
+  const [confirmLoginPass, setConfirmLoginPass] = useState("");
+  // No administrator password exists yet on this install → offer "set up access" instead of a
+  // password prompt, so a fresh deployment is not protected by a guessable default.
+  const [bootstrapMode, setBootstrapMode] = useState<boolean>(() => needsAdminBootstrap());
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const activeAdmin = staff.find((s) => s.id === activeAdminId) ?? staff[0];
@@ -336,6 +371,16 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setConfirmCustomerPassword("");
     setCustomerPasswordError("");
   }, [selectedCustomer?.id]);
+
+  // Nav links are filtered by permission, but a typed URL (#/admin/staff) reached the section
+  // anyway. Bounce it back to the overview and say why.
+  useEffect(() => {
+    if (!adminAuthed || !activeAdmin) return;
+    if (canAccess(section)) return;
+    notify(`${activeAdmin.role} does not have access to that section — showing Overview.`);
+    navigate(adminHref("overview"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, adminAuthed, activeAdmin, activeAdminId, staff]);
 
   const pendingCount =
     approvals.filter((a) => a.status === "pending").length +
@@ -367,6 +412,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const decideApproval = (id: string, decision: "approved" | "rejected") => {
     const item = approvals.find((a) => a.id === id);
     if (!item || item.status !== "pending") return;
+    // Dual control: whoever initiated the payment must not be the one who releases it.
+    const actor = activeAdmin?.name?.trim().toLowerCase();
+    if (decision === "approved" && actor && item.initiatedBy.trim().toLowerCase().startsWith(actor)) {
+      notify("Dual control: a payment cannot be approved by the administrator who initiated it.");
+      return;
+    }
     setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: decision } : a)));
     pushAudit(
       decision === "approved" ? "Payment approved" : "Payment rejected",
@@ -450,7 +501,104 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       `${c.name} (${c.id}) account access set to ${next.toLowerCase()} from the admin console.`,
       next === "Restricted" ? "warning" : "info",
     );
-    notify(`${c.name} is now ${next}.`);
+    notify(
+      next === "Restricted"
+        ? `${c.name} can no longer sign in. Their stored balances stay intact.`
+        : `${c.name} can sign in again.`,
+    );
+  };
+
+  /**
+   * Transfer holds leave the account usable, so the administrator has to write the reason
+   * the customer will read. Restoring clears it.
+   */
+  const openTransferRestriction = (customer: AdminCustomer) => {
+    setRestrictionTarget(customer);
+    setRestrictionReason(customer.transferRestrictionReason ?? DEFAULT_TRANSFER_RESTRICTION_MESSAGE);
+    setRestrictionError("");
+  };
+
+  const saveTransferRestriction = (restricted: boolean) => {
+    if (!restrictionTarget) return;
+    const customer = restrictionTarget;
+    if (restricted && !restrictionReason.trim()) {
+      setRestrictionError("Enter the message the customer should see when they try to transfer.");
+      return;
+    }
+    const admin = activeAdmin?.name ?? "Super Admin";
+    const result = applyTransferRestriction(customer.id, restricted, restrictionReason, admin);
+    if (!result.ok) {
+      setRestrictionError(result.error ?? "Could not update transfer access.");
+      return;
+    }
+
+    // The console keeps its own copy of the directory, so mirror the write back into state
+    // or the next render would overwrite the hold we just stored.
+    const refreshed = readCustomerDirectory() as AdminCustomer[];
+    setCustomers((prev) =>
+      refreshed.length > 0
+        ? refreshed
+        : prev.map((c) =>
+            c.id === customer.id
+              ? {
+                  ...c,
+                  transferStatus: restricted ? "Restricted" : "Active",
+                  transferRestrictionReason: restricted ? restrictionReason.trim() : undefined,
+                  transferRestrictedAt: restricted ? new Date().toISOString().slice(0, 10) : undefined,
+                  transferRestrictedBy: restricted ? admin : undefined,
+                }
+              : c,
+          ),
+    );
+    const nextSelected = refreshed.find((c) => c.id === customer.id);
+    if (nextSelected) setSelectedCustomer(nextSelected);
+
+    pushAudit(
+      restricted ? "Transfer access restricted" : "Transfer access restored",
+      restricted
+        ? `${customer.name} (${customer.id}) outgoing transfers paused by ${admin}. Customer message: "${restrictionReason.trim()}"`
+        : `${customer.name} (${customer.id}) outgoing transfers resumed by ${admin}.`,
+      restricted ? "warning" : "info",
+    );
+    notify(
+      restricted
+        ? `Transfers paused for ${customer.name}. They will see your message on their next transfer.`
+        : `Transfers resumed for ${customer.name}.`,
+    );
+    setRestrictionTarget(null);
+    setRestrictionReason("");
+    setRestrictionError("");
+  };
+
+  const openCustomerDeletion = (customer: AdminCustomer) => {
+    setDeleteTarget(customer);
+    setDeletePlan(planCustomerRemoval(customer));
+    setDeleteConfirmText("");
+    setDeleteError("");
+  };
+
+  const confirmCustomerDeletion = () => {
+    if (!deleteTarget) return;
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") {
+      setDeleteError('Type DELETE to confirm. This cannot be undone.');
+      return;
+    }
+    const plan = removeCustomer(deleteTarget);
+    setCustomers(readDemoState("customers-v2", []));
+    setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
+    setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
+    setCards(readDemoState("cards-v2", []));
+    setExternalLinks(getLinkedExternalAccounts({ all: true }));
+    setSelectedCustomer(null);
+    setDeleteTarget(null);
+    setDeletePlan(null);
+    setDeleteConfirmText("");
+    pushAudit(
+      "Customer deleted",
+      `${plan.name} (${plan.customerId}) and everything attached removed by ${activeAdmin?.name ?? "Super Admin"}: ${describeRemoval(plan)}.`,
+      "critical",
+    );
+    notify(`${plan.name} deleted — ${describeRemoval(plan)} removed.`);
   };
 
   const approveExternalAccountAdmin = (ext: LinkedExternalAccount) => {
@@ -508,10 +656,13 @@ export function AdminConsole({ section }: { section: AdminSection }) {
 
   const createExternalAccountAdmin = () => {
     if (!isSuperAdmin) return;
-    const matchedCustomer =
-      customers.find((c) => c.id === newExternalLink.customerId) ?? customers[0];
+    const matchedCustomer = customers.find((c) => c.id === newExternalLink.customerId);
     if (!matchedCustomer) {
-      notify("Create a customer profile first — an external account must be linked to a customer.");
+      notify(
+        customers.length === 0
+          ? "Create a customer profile first — an external account must be linked to a customer."
+          : "Choose the customer this external account belongs to.",
+      );
       return;
     }
     const holder =
@@ -568,10 +719,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const publishRates = () => {
     setPublishedRates({ ...rates });
     pushAudit(
-      "Rate sheet published",
+      `Rate sheet published by ${activeAdmin?.name ?? "Super Admin"}`,
       `Savings ${rates.savings.toFixed(2)}% APY · CD ${rates.cd.toFixed(2)}% APY · Money Market ${rates.moneyMarket.toFixed(2)}% APY · LOC ${rates.loc.toFixed(2)}% APR · Card ${rates.card.toFixed(2)}% APR.`,
     );
-    notify("New rate sheet published to all channels.");
+    notify(
+      `Published: Savings ${rates.savings.toFixed(2)}% APY · CD ${rates.cd.toFixed(2)}% APY · Money Market ${rates.moneyMarket.toFixed(2)}% APY. Customer dashboards and Open Account show these now.`,
+    );
   };
 
   const ratesDirty = JSON.stringify(rates) !== JSON.stringify(publishedRates);
@@ -613,7 +766,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     const id = `CUS-${nextIdNumber}`;
     const chosenTemplates = ACCOUNT_TEMPLATES.filter((t) => selectedNewAccountKeys.includes(t.key));
     const provisionedAccounts: AccountRecord[] = chosenTemplates.map((tpl, idx) => ({
-      id: `admin-${Date.now()}-${idx}` as AccountRecord["id"],
+      // The customer id is part of the account id: account ids are global keys in the ledger and
+      // the customer dashboard routes by id, so two customers sharing "admin-<ts>-0" would show
+      // each other's activity.
+      id: `admin-${id.toLowerCase()}-${idx}-${Date.now()}` as AccountRecord["id"],
       group: tpl.group,
       kind: tpl.kind,
       name: tpl.name,
@@ -781,7 +937,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
         c.email.trim().toLowerCase() === ownerTrimmed.toLowerCase() ||
         c.id.toLowerCase() === ownerTrimmed.toLowerCase(),
     );
-    const id = `admin-${Date.now()}`;
+    // Owner id in the account id keeps account keys unique across customers (see createCustomer).
+    const id = `admin-${(matchedCust?.id ?? "unassigned").toLowerCase()}-${Date.now()}`;
     const account: AccountRecord = {
       id: id as AccountRecord["id"],
       group: newAccount.kind === "loan" ? "business" : "personal",
@@ -830,7 +987,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     const end = new Date(`${historyEnd}T12:00:00Z`);
     const now = new Date();
     const rangeDays = Math.round((+end - +start) / (1000 * 60 * 60 * 24));
-    if (Number.isNaN(+start) || Number.isNaN(+end) || start > end || end > now) {
+    // Compare by calendar day: "today" is a valid end date all day, but the date is parsed at
+    // noon UTC, which is still in the future for the first 12 hours of the UTC day.
+    const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    if (
+      Number.isNaN(+start) ||
+      Number.isNaN(+end) ||
+      start > end ||
+      Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) > todayUtc
+    ) {
       notify("Choose a valid date range ending today or earlier.");
       return;
     }
@@ -838,10 +1003,39 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Maximum ledger injection range is 5 years (1,830 days).");
       return;
     }
+    // This rewrites ledger entries for real customers. Make the blast radius explicit and
+    // require a second click, since there is no undo in the console.
+    if (!historyConfirmed) {
+      const scope =
+        historyTargetCustomer === "all"
+          ? `EVERY customer's accounts (${adminAccounts.length} account${adminAccounts.length === 1 ? "" : "s"})`
+          : (() => {
+              const owner = customers.find((c) => c.id === historyTargetCustomer);
+              return owner ? `${owner.name}'s accounts` : "the selected accounts";
+            })();
+      setHistoryConfirmed(true);
+      notify(
+        `Confirm: this will ${historyReplaceExisting ? "replace existing entries and " : "add "}generate transactions for ${scope} from ${historyStart} to ${historyEnd}. Click Generate again to proceed.`,
+      );
+      return;
+    }
+    setHistoryConfirmed(false);
+    // Scope to one relationship unless "all" was chosen explicitly — otherwise a Super Admin
+    // generating history for one customer rewrites every other customer's ledger too.
+    const customerScoped =
+      historyTargetCustomer === "all"
+        ? adminAccounts
+        : adminAccounts.filter((a) => {
+            const owner = customers.find((c) => c.id === historyTargetCustomer);
+            if (!owner) return false;
+            if (a.customerId) return a.customerId === owner.id;
+            if (a.ownerEmail) return a.ownerEmail.trim().toLowerCase() === owner.email.trim().toLowerCase();
+            return a.entityName?.trim().toLowerCase() === owner.name.trim().toLowerCase();
+          });
     const pool =
       historyTargetAccount === "all"
-        ? adminAccounts
-        : adminAccounts.filter((a) => a.id === historyTargetAccount);
+        ? customerScoped
+        : customerScoped.filter((a) => a.id === historyTargetAccount);
     const eligible = pool.filter((a) => !a.openedDate || new Date(`${a.openedDate}T12:00:00Z`) <= end);
     if (eligible.length === 0) {
       notify("No eligible account was open on or before the selected end date.");
@@ -1002,11 +1196,21 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       return;
     }
     const signed = adjustDirection === "credit" ? amt : -amt;
+    if (signed < 0 && adjustingAccount.kind === "deposit" && amt > adjustingAccount.balance) {
+      notify(
+        `A debit of ${formatCurrency(amt)} would overdraw ${adjustingAccount.name} (balance ${formatCurrency(adjustingAccount.balance)}). Reduce the amount.`,
+      );
+      return;
+    }
     const memo = adjustMemo.trim() || (adjustDirection === "credit" ? "Account credit posting" : "Account debit posting");
     setAdminAccounts((prev) =>
       prev.map((a) =>
         a.id === adjustingAccount.id
-          ? { ...a, balance: Math.max(0, a.balance + signed), available: Math.max(0, a.available + signed) }
+          ? {
+              ...a,
+              balance: a.balance + signed,
+              available: a.kind === "deposit" ? Math.max(0, a.available + signed) : a.available + signed,
+            }
           : a,
       ),
     );
@@ -1088,6 +1292,20 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     notify(`Transaction ${tx.reference} deleted and account balance synced.`);
   };
 
+  const assignCardOwner = (id: string, customerId: string) => {
+    if (!customerId) return;
+    const card = cards.find((c) => c.id === id);
+    const owner = customers.find((c) => c.id === customerId);
+    if (!card || !owner) return;
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, customerId: owner.id } : c)));
+    pushAudit(
+      "Card owner assigned",
+      `•••• ${card.last4} (${card.holder}) assigned to ${owner.name} (${owner.id})${card.customerId ? `, previously ${card.customerId}` : ""}.`,
+      "warning",
+    );
+    notify(`•••• ${card.last4} now appears in ${owner.name}'s dashboard.`);
+  };
+
   const saveCardLimit = (id: string) => {
     const limit = Number(editingCardLimit);
     if (!Number.isFinite(limit) || limit < 500) {
@@ -1109,9 +1327,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter holder name, role, and a cap of at least $500.");
       return;
     }
-    const matchedCust = customers.find((c) => c.id === newCard.customerId) ?? customers[0];
+    // Never default to "the first customer": with more than one profile that hands the card to
+    // the wrong person and drops it off the intended customer's dashboard.
+    const matchedCust = customers.find((c) => c.id === newCard.customerId);
     if (!matchedCust) {
-      notify("Create a customer profile first — an employee card must belong to a customer.");
+      notify(
+        customers.length === 0
+          ? "Create a customer profile first — an employee card must belong to a customer."
+          : "Choose the customer this card belongs to.",
+      );
       return;
     }
     const last4 = String(Math.floor(1000 + Math.random() * 9000));
@@ -1138,12 +1362,25 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       notify("Enter staff name and email.");
       return;
     }
+    const provisionedPassword = newStaff.password;
+    if (provisionedPassword) {
+      if (normalizePassword(provisionedPassword).length < MIN_PASSWORD_LENGTH) {
+        notify(`The administrator password needs at least ${MIN_PASSWORD_LENGTH} characters.`);
+        return;
+      }
+      if (hasHiddenWhitespace(provisionedPassword)) {
+        notify("The administrator password cannot start or end with a space.");
+        return;
+      }
+    }
     const member: AdminStaff = {
       id: `STF-${100 + staff.length + 1}`,
       name: newStaff.name.trim(),
       email: newStaff.email.trim(),
       username: newStaff.username.trim() || newStaff.email.trim().split("@")[0],
-      password: newStaff.password.trim() || "BancStaff2026!",
+      // No fallback credential: every Limited Admin must get their own password, either here
+      // or via "Set password" before they can sign in.
+      password: newStaff.password.trim() || undefined,
       role: newStaff.role,
       branch: newStaff.branch.trim() || "Los Angeles HQ",
       status: "Online",
@@ -1153,7 +1390,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setStaff((prev) => [member, ...prev]);
     pushAudit(
       "Limited admin created",
-      `${member.name} (${member.role} · @${member.username}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}.`,
+      `${member.name} (${member.role} · @${member.username}) provisioned with access to: ${newStaff.permissions.join(", ") || "overview only"}. ${provisionedPassword ? "Password set by provisioning admin." : "No password yet — must be set before first sign-in."}`,
     );
     notify(`Limited admin ${member.name} (@${member.username}) created.`);
     setNewStaff({
@@ -1171,9 +1408,50 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   const updateStaffRole = (id: string, role: AdminStaff["role"]) => {
     const member = staff.find((s) => s.id === id);
     if (!member || member.role === role) return;
-    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, role } : s)));
-    pushAudit("Staff role changed", `${member.name} role updated from ${member.role} to ${role}.`);
+    if (member.id === activeAdmin?.id) {
+      notify("You cannot change your own role. Ask another Super Admin.");
+      return;
+    }
+    if (member.role === "System Admin" && role !== "System Admin") {
+      notify("Super Admin access cannot be downgraded from the console.");
+      return;
+    }
+    // A role change must not silently widen access: keep the sections this admin was
+    // provisioned with and only fall back to the role template when they had none.
+    const nextPermissions = member.permissions?.length
+      ? member.permissions
+      : DEFAULT_PERMS_BY_ROLE[role as Exclude<AdminStaff["role"], "System Admin">] ?? [];
+    setStaff((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, role, permissions: nextPermissions } : s)),
+    );
+    pushAudit(
+      "Staff role changed",
+      `${member.name} role updated from ${member.role} to ${role}. Sections: ${nextPermissions.join(", ") || "overview only"}.`,
+    );
     notify(`${member.name} is now ${role}.`);
+  };
+
+  const toggleStaffPermission = (id: string, permission: AdminSection) => {
+    const member = staff.find((s) => s.id === id);
+    if (!member || member.role === "System Admin") return;
+    if (member.id === activeAdmin?.id) {
+      notify("You cannot change your own permissions.");
+      return;
+    }
+    const current =
+      member.permissions ??
+      DEFAULT_PERMS_BY_ROLE[member.role as Exclude<AdminStaff["role"], "System Admin">] ??
+      [];
+    const nextPermissions = current.includes(permission)
+      ? current.filter((p) => p !== permission)
+      : [...current, permission];
+    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, permissions: nextPermissions } : s)));
+    pushAudit(
+      "Staff permissions changed",
+      `${member.name} ${current.includes(permission) ? "lost" : "gained"} access to ${permission}. Now: ${nextPermissions.join(", ") || "overview only"}.`,
+      "warning",
+    );
+    notify(`${member.name} can ${current.includes(permission) ? "no longer" : "now"} open ${permission}.`);
   };
 
   const exportAuditCsv = () => {
@@ -1224,7 +1502,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     setExceptions([]);
     setCards([]);
     setAudit(SEED_AUDIT);
-    setStaff(ADMIN_STAFF);
+    setStaff(readStaffDirectory());
     setRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
     setPublishedRates({ savings: 3.85, cd: 4.1, moneyMarket: 4.15, loc: 7.25, card: 18.49 });
     setFeatures({ zelle: true, positivePay: true, autoSweep: true, dualControl: true });
@@ -1304,6 +1582,72 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     });
   }, [externalLinks, query, externalStatusFilter]);
 
+  type SupportThread = {
+    key: string;
+    name: string;
+    customerId?: string;
+    customerEmail?: string;
+    customerName?: string;
+    messages: SecureMessage[];
+    lastMessage: SecureMessage;
+    unanswered: number;
+  };
+
+  // Group the flat message log into one thread per customer. Older messages carry only the
+  // email key (`email:<addr>`) or a display name, so the key is normalised the same way the
+  // customer-side filter reads them.
+  const adminThreads = useMemo<SupportThread[]>(() => {
+    const byKey = new Map<string, SupportThread>();
+    for (const msg of adminMessages) {
+      const rawId = msg.customerId?.trim().toLowerCase() ?? "";
+      const emailFromKey = rawId.startsWith("email:") ? rawId.slice(6) : "";
+      const person =
+        customers.find((c) => c.id && c.id.trim().toLowerCase() === rawId) ??
+        customers.find((c) => c.email && emailFromKey && c.email.trim().toLowerCase() === emailFromKey) ??
+        customers.find(
+          (c) =>
+            msg.customerName &&
+            c.name.trim().toLowerCase() === msg.customerName.trim().toLowerCase(),
+        );
+      const key = rawId || `name:${(msg.customerName ?? "unlinked").trim().toLowerCase()}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.messages.push(msg);
+        existing.lastMessage = msg;
+      } else {
+        byKey.set(key, {
+          key,
+          name: person?.name ?? msg.customerName ?? "Unknown customer",
+          customerId: msg.customerId,
+          customerEmail: person?.email ?? (emailFromKey || undefined),
+          customerName: msg.customerName ?? person?.name,
+          messages: [msg],
+          lastMessage: msg,
+          unanswered: 0,
+        });
+      }
+    }
+    const threads = Array.from(byKey.values());
+    for (const thread of threads) {
+      // Count customer messages that arrived after our last reply.
+      const lastTeamIdx = thread.messages.map((m) => m.from).lastIndexOf("team");
+      thread.unanswered = thread.messages
+        .slice(lastTeamIdx + 1)
+        .filter((m) => m.from === "you").length;
+    }
+    return threads.sort((a, b) => a.name.localeCompare(b.name));
+  }, [adminMessages, customers]);
+
+  useEffect(() => {
+    if (adminThreads.length === 0) {
+      if (adminThreadKey) setAdminThreadKey("");
+      return;
+    }
+    if (!adminThreads.some((t) => t.key === adminThreadKey)) {
+      setAdminThreadKey(adminThreads[0].key);
+    }
+  }, [adminThreads, adminThreadKey]);
+
   const totalDeposits = useMemo(
     () => adminAccounts.filter((a) => a.kind === "deposit").reduce((s, a) => s + a.balance, 0),
     [adminAccounts]
@@ -1324,7 +1668,12 @@ export function AdminConsole({ section }: { section: AdminSection }) {
   useEffect(() => writeDemoState("exceptions-v2", exceptions), [exceptions]);
   useEffect(() => writeDemoState("cards-v2", cards), [cards]);
   useEffect(() => writeDemoState("audit-v2", audit), [audit]);
-  useEffect(() => writeDemoState("staff-v2", staff), [staff]);
+  // The staff directory is owned by lib/adminAuth so a password set during bootstrap is never
+  // clobbered by an empty in-memory copy on first render.
+  useEffect(() => {
+    if (!hasHydrationAttempted() && staff.length === 0) return;
+    writeStaffDirectory(staff);
+  }, [staff]);
   useEffect(() => writeDemoState("active-admin-id", activeAdminId), [activeAdminId]);
   useEffect(() => writeDemoState("draft-rates", rates), [rates]);
   useEffect(() => writeDemoState("rates", publishedRates), [publishedRates]);
@@ -1338,7 +1687,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
       setApprovals(readDemoState("approvals-v2", []));
       setExceptions(readDemoState("exceptions-v2", []));
       setCards(readDemoState("cards-v2", []));
-      setStaff(readDemoState("staff-v2", ADMIN_STAFF));
+      setStaff(readStaffDirectory());
       setAdminAccounts(readSharedState(SHARED_ACCOUNTS_KEY, []));
       setAdminTransactions(readSharedState(SHARED_TRANSACTIONS_KEY, []));
       setExternalLinks(getLinkedExternalAccounts({ all: true }));
@@ -1397,39 +1746,81 @@ export function AdminConsole({ section }: { section: AdminSection }) {
     if (!hasHydrationAttempted()) {
       await hydrateFromDatabase();
     }
-    const latestStaff = readDemoState("staff-v2", ADMIN_STAFF);
-    const q = loginUser.trim().toLowerCase();
-    const matched = latestStaff.find(
-      (s) =>
-        (s.username?.toLowerCase() === q || s.email.toLowerCase() === q) &&
-        s.password === loginPass,
-    );
-    if (!matched) {
-      setLoginError("Invalid administrator User ID or password.");
+    // First run on this install: claim the bootstrap profile by choosing a password. Nothing
+    // is shipped in the bundle, so there is no default credential to discover.
+    if (bootstrapMode) {
+      const result = bootstrapAdminPassword(loginUser, loginPass, confirmLoginPass);
+      if (!result.ok) {
+        setLoginError(result.error);
+        return;
+      }
+      setStaff(readStaffDirectory());
+      setLoginUser("");
+      setLoginPass("");
+      setConfirmLoginPass("");
+      setBootstrapMode(false);
+      setAdminAuthed(true);
+      setActiveAdminId(result.staff.id);
+      startAdminSession(result.staff.id);
+      pushAudit(
+        "Super Admin credential set",
+        `${result.staff.name} claimed the bootstrap administrator profile on this install.`,
+        "warning",
+      );
+      notify("Console access is now protected by your password. Keep it safe — it is not stored in the app.");
       return;
     }
-    if (matched.status === "Offline") {
-      setLoginError("This administrator account is disabled. Contact a Super Admin.");
+
+    const result = verifyAdminCredentials(loginUser, loginPass);
+    if (!result.ok) {
+      setLoginError(result.error);
       return;
     }
-    setActiveAdminId(matched.id);
+    setActiveAdminId(result.staff.id);
     setAdminAuthed(true);
-    try {
-      window.localStorage.setItem("banc-admin:authed", "true");
-    } catch {
-      /* ignore */
-    }
+    startAdminSession(result.staff.id);
     setLoginUser("");
     setLoginPass("");
   };
 
+  /** Super Admin resets another administrator's password (no initial credential exists). */
+  const resetStaffPassword = (id: string) => {
+    if (!isSuperAdmin) return;
+    const member = staff.find((s) => s.id === id);
+    if (!member) return;
+    const next = window.prompt(
+      `Set a new password for ${member.name}. It must be at least 8 characters and is never shown again.`,
+      "",
+    );
+    if (next === null) return;
+    const result = setStaffPassword(id, next);
+    if (!result.ok) {
+      notify(result.error ?? "Could not set that password.");
+      return;
+    }
+    setStaff(readStaffDirectory());
+    pushAudit(
+      "Administrator password reset",
+      `${member.name} (${member.role}) password set by ${activeAdmin?.name ?? "Super Admin"}. They must sign in again with the new password.`,
+      "warning",
+    );
+    notify(`Password set for ${member.name}. Share it with them through a secure channel.`);
+  };
+
+  // If the signed-in administrator is disabled elsewhere (another tab / another Super Admin),
+  // drop the session instead of leaving them with a live console.
+  useEffect(() => {
+    if (!adminAuthed || !activeAdmin) return;
+    if (activeAdmin.status === "Offline") {
+      setAdminAuthed(false);
+      endAdminSession();
+      setLoginError("Your administrator access was disabled. Contact a Super Admin.");
+    }
+  }, [adminAuthed, activeAdmin]);
+
   const handleAdminSignOut = () => {
     setAdminAuthed(false);
-    try {
-      window.localStorage.removeItem("banc-admin:authed");
-    } catch {
-      /* ignore */
-    }
+    endAdminSession();
   };
 
   if (!adminAuthed) {
@@ -1452,7 +1843,9 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               Admin Console Sign In
             </h1>
             <p className="mt-1.5 text-[12.5px] text-[#51606c]">
-              Sign in with your Super Admin or Limited Admin credentials.
+              {bootstrapMode
+                ? "This console has no password yet. Choose one now — it protects every administrator action on this install."
+                : "Sign in with your Super Admin or Limited Admin credentials."}
             </p>
             <form onSubmit={handleAdminLogin} className="mt-6 space-y-4">
               <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
@@ -1467,16 +1860,29 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 />
               </label>
               <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
-                Password
+                {bootstrapMode ? "Choose a password" : "Password"}
                 <input
                   type="password"
                   value={loginPass}
                   onChange={(e) => setLoginPass(e.target.value)}
-                  placeholder="Enter password"
-                  autoComplete="current-password"
+                  placeholder={bootstrapMode ? "At least 8 characters" : "Enter password"}
+                  autoComplete={bootstrapMode ? "new-password" : "current-password"}
                   className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3.5 py-2.5 text-[13.5px] font-normal text-[#12242f] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/20"
                 />
               </label>
+              {bootstrapMode && (
+                <label className="block text-[11.5px] font-bold uppercase tracking-[0.1em] text-[#3c4c58]">
+                  Confirm password
+                  <input
+                    type="password"
+                    value={confirmLoginPass}
+                    onChange={(e) => setConfirmLoginPass(e.target.value)}
+                    placeholder="Repeat the password"
+                    autoComplete="new-password"
+                    className="mt-1.5 block w-full rounded-lg border border-[#d5dde3] px-3.5 py-2.5 text-[13.5px] font-normal text-[#12242f] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/20"
+                  />
+                </label>
+              )}
               {loginError && (
                 <p role="alert" className="rounded-lg border-l-4 border-[#b3261e] bg-[#fdecec] px-3.5 py-2.5 text-[12px] font-semibold text-[#991b1b]">
                   {loginError}
@@ -1486,7 +1892,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 type="submit"
                 className="w-full rounded-full bg-[#007db6] py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-[#00608c]"
               >
-                Sign in to Admin Console
+                {bootstrapMode ? "Set up console access" : "Sign in to Admin Console"}
               </button>
             </form>
           </div>
@@ -1805,10 +2211,18 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                             </Badge>
                           </td>
                           <td className="px-4 py-3.5">
-                            <Badge tone={c.status === "Active" ? "green" : "red"}>
-                              <span className={`h-1.5 w-1.5 rounded-full ${c.status === "Active" ? "bg-[#2fae66]" : "bg-[#e05252]"}`} />
-                              {c.status}
-                            </Badge>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone={c.status === "Active" ? "green" : "red"}>
+                                <span className={`h-1.5 w-1.5 rounded-full ${c.status === "Active" ? "bg-[#2fae66]" : "bg-[#e05252]"}`} />
+                                {c.status}
+                              </Badge>
+                              {c.transferStatus === "Restricted" && (
+                                <Badge tone="amber">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#d69a2d]" />
+                                  Transfers paused
+                                </Badge>
+                              )}
+                            </div>
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="flex flex-wrap justify-end gap-1.5">
@@ -2097,7 +2511,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                   </div>
                 )}
 
-                {/* Customer Secure Servicing Inbox */}
+                {/* Customer Secure Servicing Inbox — one thread per customer */}
                 <div className="mt-6 rounded-xl border border-[#e2e7ec] bg-white p-6 shadow-[0_1px_3px_rgba(1,26,41,0.06)]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2105,81 +2519,146 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                         Client Servicing Inbox
                       </p>
                       <h3 className="mt-0.5 font-display text-[15px] font-bold text-[#12242f]">
-                        Secure Customer Messages ({adminMessages.length})
+                        1:1 support threads ({adminThreads.length})
                       </h3>
+                      <p className="mt-0.5 text-[11.5px] text-[#7a8894]">
+                        Each customer has a private thread. Replies go back to that customer’s inbox — never to another customer.
+                      </p>
                     </div>
                     <span className="rounded-full bg-[#e9f7ef] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e7b45]">
                       Synced live across devices
                     </span>
                   </div>
-                  <div className="mt-4 max-h-64 space-y-2.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-4">
-                    {adminMessages.map((msg) => (
-                      <div
-                        key={msg.id}
-                        className={`rounded-lg border px-3.5 py-2.5 text-[12.5px] ${
-                          msg.from === "you"
-                            ? "border-[#cbe4f5] bg-[#eef7fc]"
-                            : "border-[#e2e7ec] bg-white"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#51606c]">
-                          <span>
-                            {msg.from === "you" ? `${msg.author} (Customer)` : msg.author}
-                          </span>
-                          <span className="text-[#7a8894]">{msg.time}</span>
-                        </div>
-                        <p className="mt-1 text-[#12242f]">{msg.body}</p>
+
+                  {adminThreads.length === 0 ? (
+                    <p className="mt-4 rounded-xl border border-[#eef1f4] bg-[#f8fafc] px-4 py-6 text-center text-[12px] text-[#7a8894]">
+                      No customer messages yet. Threads appear here as soon as a customer writes from their dashboard.
+                    </p>
+                  ) : (
+                    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)]">
+                      {/* Thread list */}
+                      <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-2">
+                        {adminThreads.map((thread) => (
+                          <button
+                            key={thread.key}
+                            type="button"
+                            onClick={() => setAdminThreadKey(thread.key)}
+                            className={`block w-full rounded-lg px-3 py-2 text-left transition-colors ${
+                              adminThreadKey === thread.key
+                                ? "bg-white shadow-[0_1px_3px_rgba(1,26,41,0.08)] ring-1 ring-[#007db6]/30"
+                                : "hover:bg-white/70"
+                            }`}
+                          >
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="truncate text-[12.5px] font-bold text-[#12242f]">{thread.name}</span>
+                              {thread.unanswered > 0 && (
+                                <span className="shrink-0 rounded-full bg-[#e2711d] px-1.5 py-0.5 text-[9.5px] font-extrabold text-white">
+                                  {thread.unanswered}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[10.5px] text-[#7a8894]">
+                              {thread.lastMessage.body}
+                            </span>
+                            <span className="mt-0.5 block text-[10px] text-[#9aa8b2]">{thread.lastMessage.time}</span>
+                          </button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                  <form
-                    className="mt-3 flex flex-wrap gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const text = adminReplyDraft.trim();
-                      if (!text) return;
-                      const allExisting = loadSecureMessages({ all: true });
-                      const lastCustomerMsg = [...allExisting].reverse().find((m) => m.customerId);
-                      const targetCustomerId = lastCustomerMsg?.customerId ?? customers[0]?.id;
-                      const targetCustomerName = lastCustomerMsg?.customerName ?? customers[0]?.name;
-                      const reply: SecureMessage = {
-                        id: `m-admin-${Date.now()}`,
-                        from: "team",
-                        author: `${activeAdmin?.name ?? "Banc Support Team"} · Client Services`,
-                        time: `Today · ${new Date().toLocaleTimeString("en-US", {
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}`,
-                        body: text,
-                        customerId: targetCustomerId,
-                        customerName: targetCustomerName,
-                      };
-                      const nextMsgs = [...allExisting, reply];
-                      setAdminMessages(nextMsgs);
-                      if (setCachedStateValue(SECURE_MESSAGES_KEY, nextMsgs) || hasHydrationAttempted()) {
-                        syncKeyToDatabase(SECURE_MESSAGES_KEY, nextMsgs);
-                      }
-                      window.dispatchEvent(new Event("boc-messages-updated"));
-                      setAdminReplyDraft("");
-                      pushAudit("Secure message sent", `Replied to customer servicing thread: "${text.slice(0, 60)}"`);
-                      notify("Secure servicing reply delivered to customer inbox.");
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={adminReplyDraft}
-                      onChange={(e) => setAdminReplyDraft(e.target.value)}
-                      placeholder="Send a secure servicing reply to the customer's dashboard inbox…"
-                      className="min-w-[220px] flex-1 rounded-lg border border-[#d5dde3] px-3.5 py-2 text-[12.5px] text-[#12242f] outline-none focus:border-[#007db6]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!adminReplyDraft.trim()}
-                      className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Send Reply
-                    </button>
-                  </form>
+
+                      {/* Selected thread */}
+                      <div className="min-w-0">
+                        {(() => {
+                          const thread = adminThreads.find((t) => t.key === adminThreadKey) ?? adminThreads[0];
+                          if (!thread) return null;
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#f8fafc] px-3 py-2">
+                                <div className="min-w-0">
+                                  <p className="truncate text-[12.5px] font-bold text-[#12242f]">{thread.name}</p>
+                                  <p className="truncate text-[10.5px] text-[#7a8894]">
+                                    {thread.customerEmail ?? thread.customerId ?? "Unlinked profile"}
+                                    {thread.customerId ? ` · ${thread.customerId}` : ""}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#51606c] ring-1 ring-[#e2e7ec]">
+                                  {thread.messages.length} message{thread.messages.length === 1 ? "" : "s"}
+                                </span>
+                              </div>
+                              <div className="mt-2.5 max-h-64 space-y-2.5 overflow-y-auto rounded-xl border border-[#eef1f4] bg-[#f8fafc] p-4">
+                                {thread.messages.map((msg) => (
+                                  <div
+                                    key={msg.id}
+                                    className={`rounded-lg border px-3.5 py-2.5 text-[12.5px] ${
+                                      msg.from === "you"
+                                        ? "border-[#cbe4f5] bg-[#eef7fc]"
+                                        : "border-[#e2e7ec] bg-white"
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#51606c]">
+                                      <span>{msg.from === "you" ? `${msg.author} (Customer)` : msg.author}</span>
+                                      <span className="text-[#7a8894]">{msg.time}</span>
+                                    </div>
+                                    <p className="mt-1 text-[#12242f]">{msg.body}</p>
+                                  </div>
+                                ))}
+                              </div>
+                              <form
+                                className="mt-3 flex flex-wrap gap-2"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const text = adminReplyDraft.trim();
+                                  if (!text) return;
+                                  // Reply straight back into the selected thread, so the customer
+                                  // who asked always receives it.
+                                  const allExisting = loadSecureMessages({ all: true });
+                                  const reply: SecureMessage = {
+                                    id: `m-admin-${Date.now()}`,
+                                    from: "team",
+                                    author: `${activeAdmin?.name ?? "Banc Support Team"} · Client Services`,
+                                    time: `Today · ${new Date().toLocaleTimeString("en-US", {
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                    })}`,
+                                    body: text,
+                                    customerId: thread.customerId,
+                                    customerName: thread.customerName ?? thread.name,
+                                  };
+                                  const nextMsgs = [...allExisting, reply];
+                                  setAdminMessages(nextMsgs);
+                                  if (setCachedStateValue(SECURE_MESSAGES_KEY, nextMsgs) || hasHydrationAttempted()) {
+                                    syncKeyToDatabase(SECURE_MESSAGES_KEY, nextMsgs);
+                                  }
+                                  window.dispatchEvent(new Event("boc-messages-updated"));
+                                  setAdminReplyDraft("");
+                                  pushAudit(
+                                    "Secure message sent",
+                                    `Replied to ${thread.name}${thread.customerId ? ` (${thread.customerId})` : ""}: "${text.slice(0, 60)}"`,
+                                  );
+                                  notify(`Reply delivered to ${thread.name}'s inbox.`);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  value={adminReplyDraft}
+                                  onChange={(e) => setAdminReplyDraft(e.target.value)}
+                                  placeholder={`Reply to ${thread.name}…`}
+                                  aria-label={`Reply to ${thread.name}`}
+                                  className="min-w-[220px] flex-1 rounded-lg border border-[#d5dde3] px-3.5 py-2 text-[12.5px] text-[#12242f] outline-none focus:border-[#007db6]"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={!adminReplyDraft.trim()}
+                                  className="rounded-full bg-[#007db6] px-4 py-2 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  Send Reply
+                                </button>
+                              </form>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -2333,10 +2812,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           }}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px]"
                         >
-                          <option value="">
-                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
-                          </option>
-                          {customers.slice(1).map((c) => (
+                          <option value="">{customers.length === 0 ? "No customers yet" : "Select a customer…"}</option>
+                          {customers.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name} ({c.id})
                             </option>
@@ -2437,9 +2914,32 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-3">
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-[14px] font-bold text-[#12242f]">{c.holder}</p>
                             <p className="text-[11.5px] text-[#7a8894]">{c.role}</p>
+                            {/* Cards without an owner never appear on any customer's dashboard —
+                                surface that instead of leaving it silently orphaned. */}
+                            <p className="mt-0.5 text-[10.5px] font-semibold text-[#51606c]">
+                              {(() => {
+                                const owner = customers.find((x) => x.id === c.customerId);
+                                return owner ? `Owner · ${owner.name} (${owner.id})` : "⚠ No owner assigned — not visible to any customer";
+                              })()}
+                            </p>
+                            {c.customerId || customers.length === 0 ? null : (
+                              <select
+                                value=""
+                                onChange={(e) => assignCardOwner(c.id, e.target.value)}
+                                aria-label={`Assign owner for card ${c.last4}`}
+                                className="mt-1 rounded-lg border border-[#d5dde3] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#12242f]"
+                              >
+                                <option value="">Assign to customer…</option>
+                                {customers.map((cust) => (
+                                  <option key={cust.id} value={cust.id}>
+                                    {cust.name} ({cust.id})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                           <span className="rounded-md bg-[#001b2c] px-2 py-1 font-mono text-[10.5px] font-bold text-white">
                             •••• {c.last4}
@@ -2816,13 +3316,71 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           <td className="px-4 py-3.5"><Badge tone={member.status === "Online" ? "green" : member.status === "Away" ? "amber" : "gray"}>{member.status}</Badge></td>
                           <td className="px-5 py-3.5 text-right">
                             {member.role === "System Admin" ? <Badge tone="navy">Protected</Badge> : (
-                              <button type="button" onClick={() => toggleStaffStatus(member.id)} className={`rounded-full px-3 py-1.5 text-[10.5px] font-bold ${member.status === "Offline" ? "bg-[#e9f7ef] text-[#1e7b45]" : "border border-[#e05252] text-[#b3261e]"}`}>
-                                {member.status === "Offline" ? "Enable" : "Disable"}
-                              </button>
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStaffId(editingStaffId === member.id ? null : member.id)}
+                                  aria-expanded={editingStaffId === member.id}
+                                  className="rounded-full border border-[#cdd7de] px-3 py-1.5 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                                >
+                                  Permissions
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => resetStaffPassword(member.id)}
+                                  className="rounded-full border border-[#cdd7de] px-3 py-1.5 text-[10.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+                                >
+                                  {member.password ? "Reset password" : "Set password"}
+                                </button>
+                                <button type="button" onClick={() => toggleStaffStatus(member.id)} className={`rounded-full px-3 py-1.5 text-[10.5px] font-bold ${member.status === "Offline" ? "bg-[#e9f7ef] text-[#1e7b45]" : "border border-[#e05252] text-[#b3261e]"}`}>
+                                  {member.status === "Offline" ? "Enable" : "Disable"}
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
                       ))}
+                      {filteredStaff.map((member) => {
+                        if (member.role === "System Admin" || editingStaffId !== member.id) return null;
+                        const current =
+                          member.permissions ??
+                          DEFAULT_PERMS_BY_ROLE[member.role as Exclude<AdminStaff["role"], "System Admin">] ??
+                          [];
+                        return (
+                          <tr key={`${member.id}-perms`} className="bg-[#fbfcfd]">
+                            <td colSpan={6} className="px-5 py-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#51606c]">
+                                  Console sections for {member.name}
+                                </p>
+                                <p className="text-[10.5px] text-[#7a8894]">
+                                  Changing the role keeps the sections chosen here. Disabling an admin ends their session.
+                                </p>
+                              </div>
+                              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                                {LIMITED_ADMIN_PERMISSIONS.map((perm) => {
+                                  const checked = current.includes(perm.id);
+                                  return (
+                                    <button
+                                      key={perm.id}
+                                      type="button"
+                                      onClick={() => toggleStaffPermission(member.id, perm.id)}
+                                      aria-pressed={checked}
+                                      className={`rounded-full px-3 py-1 text-[10.5px] font-bold transition-colors ${
+                                        checked
+                                          ? "bg-[#001b2c] text-white hover:bg-[#0b3450]"
+                                          : "border border-[#d5dde3] bg-white text-[#51606c] hover:border-[#007db6] hover:text-[#007db6]"
+                                      }`}
+                                    >
+                                      {perm.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2978,12 +3536,52 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     </div>
                   </div>
                   <div className="mt-4 grid items-end gap-3 md:grid-cols-2 xl:grid-cols-6">
-                    <label className="text-[11.5px] font-semibold text-[#51606c]">Target account
-                      <select value={historyTargetAccount} onChange={(e) => setHistoryTargetAccount(e.target.value)} className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15">
-                        <option value="all">All eligible accounts</option>
-                        {adminAccounts.map((a) => (
-                          <option key={a.id} value={a.id}>{a.shortName} ({a.mask})</option>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">
+                      Customer
+                      <select
+                        value={historyTargetCustomer}
+                        onChange={(e) => {
+                          setHistoryTargetCustomer(e.target.value);
+                          setHistoryTargetAccount("all");
+                          setHistoryConfirmed(false);
+                        }}
+                        className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                      >
+                        <option value="all">All customers</option>
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.id})
+                          </option>
                         ))}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] font-semibold text-[#51606c]">
+                      Target account
+                      <select
+                        value={historyTargetAccount}
+                        onChange={(e) => {
+                          setHistoryTargetAccount(e.target.value);
+                          setHistoryConfirmed(false);
+                        }}
+                        className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none focus:ring-2 focus:ring-[#007db6]/15"
+                      >
+                        <option value="all">
+                          {historyTargetCustomer === "all" ? "All eligible accounts" : "All of this customer’s accounts"}
+                        </option>
+                        {adminAccounts
+                          .filter((a) => {
+                            if (historyTargetCustomer === "all") return true;
+                            const owner = customers.find((c) => c.id === historyTargetCustomer);
+                            if (!owner) return false;
+                            if (a.customerId) return a.customerId === owner.id;
+                            if (a.ownerEmail) return a.ownerEmail.trim().toLowerCase() === owner.email.trim().toLowerCase();
+                            return a.entityName?.trim().toLowerCase() === owner.name.trim().toLowerCase();
+                          })
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.shortName} ({a.mask})
+                            </option>
+                          ))}
                       </select>
                     </label>
                     <label className="text-[11.5px] font-semibold text-[#51606c]">Start date
@@ -3006,7 +3604,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                       disabled={!isSuperAdmin}
                       className="h-[38px] rounded-full bg-[#007db6] px-4 text-[11.5px] font-bold text-white transition-colors hover:bg-[#00608c] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      Generate history
+                      {historyConfirmed ? "Confirm — generate" : "Generate history"}
                     </button>
                   </div>
                   <div className="mt-3 grid items-end gap-3 border-t border-[#eef2f5] pt-3 md:grid-cols-2 xl:grid-cols-4">
@@ -3395,10 +3993,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           }}
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] bg-white px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
                         >
-                          <option value="">
-                            {customers[0] ? `${customers[0].name} (${customers[0].id})` : "Primary customer"}
-                          </option>
-                          {customers.slice(1).map((c) => (
+                          <option value="">{customers.length === 0 ? "No customers yet" : "Select a customer…"}</option>
+                          {customers.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name} ({c.id})
                             </option>
@@ -3421,7 +4017,7 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                           type="text"
                           value={newExternalLink.accountHolder}
                           onChange={(e) => setNewExternalLink({ ...newExternalLink, accountHolder: e.target.value })}
-                          placeholder={customers[0]?.name || "Account holder full name"}
+                          placeholder="Account holder full name"
                           className="mt-1 block w-full rounded-lg border border-[#d5dde3] px-3 py-2 text-[13px] focus:border-[#007db6] focus:outline-none"
                         />
                       </label>
@@ -3523,7 +4119,8 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     <tbody className="divide-y divide-[#f0f3f6]">
                       {filteredExternalLinks.map((ext) => {
                         const ownerName = ext.customerName || ext.accountHolder || customers[0]?.name || "Account Holder";
-                        const ownerSub = ext.customerEmail || ext.customerId || customers[0]?.email || "Primary relationship";
+                        const ownerSub =
+                          ext.customerEmail || ext.customerId || "Unlinked · assign an owner";
                         return (
                           <tr key={ext.id} className="transition-colors hover:bg-[#f7fbfe]">
                             <td className="px-5 py-3.5">
@@ -3710,6 +4307,10 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 ["Relationship balance", formatCurrency(selectedCustomer.balance)],
                 ["KYC status", selectedCustomer.kyc],
                 ["Access status", selectedCustomer.status],
+                [
+                  "Transfers",
+                  selectedCustomer.transferStatus === "Restricted" ? "Paused by admin" : "Active",
+                ],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#7a8894]">{k}</dt>
@@ -3827,6 +4428,15 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               </form>
             )}
 
+            <div className="mt-5 rounded-xl border border-[#e2e7ec] bg-[#f8fafc] p-3 text-[11px] leading-relaxed text-[#51606c]">
+              <p className="font-bold text-[#12242f]">Two different holds</p>
+              <p className="mt-1">
+                <strong className="text-[#b3261e]">Block sign-in</strong> stops the customer reaching online banking at
+                all. <strong className="text-[#8a5a13]">Pause transfers</strong> keeps balances and card use working but
+                refuses every outgoing payment, and shows the customer the message you write.
+              </p>
+            </div>
+
             <div className="mt-6 flex gap-2">
               <button
                 type="button"
@@ -3852,6 +4462,17 @@ export function AdminConsole({ section }: { section: AdminSection }) {
               </button>
               <button
                 type="button"
+                onClick={() => openTransferRestriction(selectedCustomer)}
+                className={`flex-1 rounded-full border py-2.5 text-[11.5px] font-bold transition-colors ${
+                  selectedCustomer.transferStatus === "Restricted"
+                    ? "border-[#1e7b45] bg-[#e9f7ef] text-[#1e7b45] hover:bg-[#d8f0e0]"
+                    : "border-[#e0b26a] bg-[#fdf6e8] text-[#8a5a13] hover:bg-[#faedd2]"
+                }`}
+              >
+                {selectedCustomer.transferStatus === "Restricted" ? "Resume transfers" : "Pause transfers…"}
+              </button>
+              <button
+                type="button"
                 onClick={() => toggleCustomerStatus(selectedCustomer.id)}
                 className={`flex-1 rounded-full py-2.5 text-[11.5px] font-bold transition-colors ${
                   selectedCustomer.status === "Active"
@@ -3859,8 +4480,17 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                     : "bg-[#1e7b45] text-white hover:bg-[#176338]"
                 }`}
               >
-                {selectedCustomer.status === "Active" ? "Restrict account access" : "Restore account access"}
+                {selectedCustomer.status === "Active" ? "Block sign-in" : "Restore sign-in"}
               </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openCustomerDeletion(selectedCustomer)}
+                  className="rounded-full border border-[#e7b9b5] bg-[#fdf2f1] px-4 py-2.5 text-[11.5px] font-bold text-[#b3261e] transition-colors hover:bg-[#fbe3e1]"
+                >
+                  Delete customer…
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedCustomer(null)}
@@ -3869,6 +4499,221 @@ export function AdminConsole({ section }: { section: AdminSection }) {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete customer: the dialog lists every record that will be destroyed */}
+      {deleteTarget && deletePlan && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-[#001b2c]/70 p-4 backdrop-blur-[1px]"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-customer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#b3261e]">
+                  Permanent deletion · Super Admin
+                </p>
+                <h3 id="delete-customer-title" className="mt-1 font-display text-[17px] font-bold text-[#12242f]">
+                  Delete {deletePlan.name}?
+                </h3>
+                <p className="mt-1 text-[11.5px] text-[#647580]">
+                  This removes the customer record and everything attached to it. It cannot be undone.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close"
+                className="rounded-full p-1.5 text-[#7a8894] transition-colors hover:bg-[#f2f5f8]"
+              >
+                <CloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#e7b9b5] bg-[#fdf2f1] p-4">
+              <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#b3261e]">Will be deleted</p>
+              <ul className="mt-2 space-y-1 text-[12px] text-[#3c4c58]">
+                {[
+                  ["Customer profile", 1],
+                  ["Accounts", deletePlan.accounts],
+                  ["Transactions", deletePlan.transactions],
+                  ["Cards", deletePlan.cards],
+                  ["External account links", deletePlan.externalLinks],
+                  ["Support messages", deletePlan.messages],
+                  ["Transfer PIN", deletePlan.transferPin ? 1 : 0],
+                ]
+                  .filter(([, count]) => Number(count) > 0)
+                  .map(([label, count]) => (
+                    <li key={String(label)} className="flex justify-between gap-3">
+                      <span>{label}</span>
+                      <span className="font-semibold text-[#12242f]">
+                        {label === "Transfer PIN" ? "removed" : count}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+              <p className="mt-2 text-[11px] text-[#647580]">
+                {deletePlan.customerId} · {describeRemoval(deletePlan)}
+              </p>
+            </div>
+
+            <label className="mt-4 block text-xs font-semibold text-[#3c4c58]">
+              Type <span className="font-mono font-bold text-[#b3261e]">DELETE</span> to confirm
+              <input
+                value={deleteConfirmText}
+                onChange={(e) => {
+                  setDeleteConfirmText(e.target.value);
+                  setDeleteError("");
+                }}
+                aria-label="Type DELETE to confirm"
+                placeholder="DELETE"
+                className="mt-1 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+            {deleteError && (
+              <p role="alert" className="mt-2 text-xs text-[#b3261e]">
+                {deleteError}
+              </p>
+            )}
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={confirmCustomerDeletion}
+                disabled={deleteConfirmText.trim().toUpperCase() !== "DELETE"}
+                className="flex-1 rounded-full bg-[#b3261e] py-2.5 text-[11.5px] font-bold text-white transition-colors hover:bg-[#8f1d17] disabled:cursor-not-allowed disabled:bg-[#d9a5a1]"
+              >
+                Delete {deletePlan.name} permanently
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-full border border-[#cdd7de] px-5 py-2.5 text-[11.5px] font-bold text-[#3c4c58] transition-colors hover:border-[#007db6] hover:text-[#007db6]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Transfer hold dialog: the message here is shown verbatim to the customer */}
+      {restrictionTarget && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#001b2c]/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setRestrictionTarget(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="transfer-hold-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#007db6]">
+                  Administrative hold · Outgoing transfers
+                </p>
+                <h3 id="transfer-hold-title" className="mt-1 font-display text-[17px] font-bold text-[#12242f]">
+                  {restrictionTarget.transferStatus === "Restricted"
+                    ? `Resume transfers for ${restrictionTarget.name}`
+                    : `Pause transfers for ${restrictionTarget.name}`}
+                </h3>
+                <p className="mt-1 text-[11.5px] text-[#647580]">
+                  {restrictionTarget.id} · {restrictionTarget.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setRestrictionTarget(null)}
+                className="rounded-full p-1.5 text-[#7a8894] hover:bg-[#f2f5f8] hover:text-[#12242f]"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            {restrictionTarget.transferStatus === "Restricted" ? (
+              <>
+                <p className="mt-4 rounded-lg bg-[#fdf6e8] p-3 text-[12px] leading-relaxed text-[#7a5310]">
+                  Transfers are currently paused. The customer sees this message:
+                </p>
+                <p className="mt-2 rounded-lg border border-[#e6ecf0] bg-[#f8fafc] p-3 text-[12.5px] font-semibold text-[#12242f]">
+                  “{restrictionTarget.transferRestrictionReason || DEFAULT_TRANSFER_RESTRICTION_MESSAGE}”
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRestrictionTarget(null)}
+                    className="rounded-full border border-[#cdd7de] px-4 py-2 text-[11.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveTransferRestriction(false)}
+                    className="rounded-full bg-[#1e7b45] px-4 py-2 text-[11.5px] font-bold text-white hover:bg-[#176338]"
+                  >
+                    Resume transfers
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label
+                  htmlFor="transfer-hold-reason"
+                  className="mt-4 block text-[11px] font-bold uppercase tracking-[0.08em] text-[#5b6770]"
+                >
+                  Message the customer will see
+                </label>
+                <textarea
+                  id="transfer-hold-reason"
+                  value={restrictionReason}
+                  onChange={(e) => {
+                    setRestrictionReason(e.target.value);
+                    setRestrictionError("");
+                  }}
+                  rows={4}
+                  aria-invalid={Boolean(restrictionError)}
+                  aria-describedby={restrictionError ? "transfer-hold-error" : "transfer-hold-help"}
+                  className="mt-1.5 w-full rounded-lg border border-[#cdd7de] bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#12242f] outline-none focus:border-[#007db6] focus:ring-2 focus:ring-[#007db6]/15"
+                />
+                <p id="transfer-hold-help" className="mt-1.5 text-[11px] text-[#647580]">
+                  Shown on the dashboard and wherever they try to transfer, pay a bill, send a wire or use Zelle.
+                  {restrictionTarget.transferRestrictionReason ? "" : " Edit it to say what the customer should do next."}
+                </p>
+                {restrictionError && (
+                  <p id="transfer-hold-error" role="alert" className="mt-2 text-[11.5px] font-semibold text-[#b3261e]">
+                    {restrictionError}
+                  </p>
+                )}
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRestrictionTarget(null)}
+                    className="rounded-full border border-[#cdd7de] px-4 py-2 text-[11.5px] font-bold text-[#3c4c58] hover:border-[#007db6] hover:text-[#007db6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveTransferRestriction(true)}
+                    className="rounded-full bg-[#b3261e] px-4 py-2 text-[11.5px] font-bold text-white hover:bg-[#8f1d17]"
+                  >
+                    Pause transfers
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
